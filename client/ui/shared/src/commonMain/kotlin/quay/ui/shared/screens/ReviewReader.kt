@@ -65,6 +65,7 @@ import quay.ui.resources.reviews_open
 import quay.ui.resources.reviews_scan
 import quay.ui.shared.pairing.QrCodeImage
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvShowsOwnFocus
 
 internal const val REVIEW_TEXT_TAG = "review-text"
 
@@ -171,7 +172,10 @@ private fun OpenOriginalButton(review: TitleReviewDTO, onOpen: (String) -> Unit,
     }
 }
 
-/** The text with focus from the start, so a keyboard's or a remote's Up and Down scroll it. */
+/**
+ * The text with focus from the start, so a keyboard's or a remote's Up and Down scroll it. Nothing else has focus here,
+ * so it needs no ring, and the one on the page behind goes ([tvShowsOwnFocus]).
+ */
 @Composable
 private fun KeyScrolledReviewText(review: TitleReviewDTO, modifier: Modifier = Modifier) {
     val scroll = rememberScrollState()
@@ -194,6 +198,7 @@ private fun KeyScrolledReviewText(review: TitleReviewDTO, modifier: Modifier = M
                 true
             }
             .focusRequester(focus)
+            .tvShowsOwnFocus()
             .focusable(),
         scroll,
     )

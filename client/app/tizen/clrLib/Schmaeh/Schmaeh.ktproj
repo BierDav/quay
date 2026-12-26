@@ -1,0 +1,23 @@
+<Project Sdk="DotKt.Sdk.Mpp">
+  <!-- Schmäh's Kotlin SDK on .NET: the runtime's common sources, unchanged. Gradle has fetched the version that gradle/libs.versions.toml
+       names and checked its archive (settings.gradle.kts), as for the other apps; eng/generate-sources.sh runs it. The SDK's part for
+       Compose is not used: clrMain's TvTranslations.kt says why. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Quay.Schmaeh</AssemblyName>
+    <SchmaehVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(QuayClientDir)gradle/libs.versions.toml')), '(?m)^schmaeh\s*=\s*"([^"]+)"').Groups[1].Value)</SchmaehVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <QuayMavenSources Include="schmaeh-runtime" Version="$(SchmaehVersion)"
+                      File="$(QuayClientDir).gradle/schmaeh-maven/io/github/bierdav/schmaeh/runtime/$(SchmaehVersion)/runtime-$(SchmaehVersion)-sources.jar"
+                      Sha256="6B4C6EE2F65E7248422F78B60D3AC1EB107A4FFB7F855429B5EB3C1CD25C215C" />
+  </ItemGroup>
+  <Import Project="../../eng/MavenSources.targets" />
+  <ItemGroup>
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Core" Version="$(DotKtXSerializationVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
+    <PackageReference Include="DotKtX.Kotlinx.Io" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Io.Ktor.Client" Version="$(QuayCiVersion)" />
+  </ItemGroup>
+</Project>

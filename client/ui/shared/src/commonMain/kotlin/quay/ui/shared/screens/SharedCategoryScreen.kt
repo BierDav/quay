@@ -60,6 +60,11 @@ import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.restore.rememberPageListState
+import quay.ui.shared.tv.TvRingFrame
+import quay.ui.shared.tv.tvRememberFocus
+import quay.ui.shared.tv.tvRingAround
+import quay.ui.shared.tv.tvRingFrame
+import quay.ui.shared.tv.tvRow
 import quay.ui.shared.tv.tvSnapScroll
 
 /**
@@ -112,12 +117,14 @@ internal fun PageTopBar(title: String, onBack: () -> Unit, modifier: Modifier = 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val ring = remember { TvRingFrame() }
         Surface(
+            modifier = Modifier.tvRingFrame(ring),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = CircleShape,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.tvRememberFocus().tvRingAround(ring)) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = quayString(Res.string.action_back))
             }
         }
@@ -172,7 +179,7 @@ private fun LocalCategoryGrid(
                     // By its titles, so the page finds the row again; by place while they load.
                     key = { index -> row(index).joinToString("-") { titles.peek(it)?.id?.value ?: "#$it" } },
                 ) { index ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth().tvRow(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (place in row(index)) {
                             LibraryThumbnailCard(
                                 title = titles.at(place),
@@ -293,7 +300,7 @@ private fun RemoteCategoryGrid(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 items(rows, key = { row -> row.joinToString("-") { "${it.kind}-${it.tmdbId}" } }) { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth().tvRow(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (entry in row) {
                             CatalogPosterCard(
                                 item = entry,

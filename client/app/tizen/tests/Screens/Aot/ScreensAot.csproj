@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The screens compiled ahead of time; ../../../clrLib/tests/Aot explains the choices. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <KotlinProgram>Screens</KotlinProgram>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- In a Debug build too, which can use the one Quay.Tizen that is there. -->
+    <Optimize>true</Optimize>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Screens.ktproj" />
+  </ItemGroup>
+  <!-- Not every Kotlin assembly, as ../../Api/Aot does: with Compose that takes too much memory to compile. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Screens;Quay.Tizen;QuayScene" />
+  </ItemGroup>
+  <Import Project="../../../eng/NativeAot.targets" />
+  <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+  <Import Project="../../../eng/Sqlite.targets" />
+  <Import Project="../../../eng/AotRoots.targets" />
+</Project>

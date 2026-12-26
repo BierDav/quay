@@ -1,0 +1,48 @@
+<Project Sdk="DotKt.Sdk.Mpp">
+  <!-- PowerSync's own Kotlin SDK and its integration with Room on .NET: upstream's sources with
+       powersync.patch and integration-room.patch, and the logger they use (Kermit).
+       The platform's part is in clrMain/, and common/ has the few lines of Stately that PowerSync needs. See docs/tizen-dotnet.md#powersync-and-room. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Quay.PowerSync</AssemblyName>
+    <!-- PowerSync's build opts in to these too. -->
+    <DotKtKotcOptions>-Xexpect-actual-classes -Xexplicit-backing-fields -opt-in=kotlin.time.ExperimentalTime -opt-in=com.powersync.PowerSyncInternal</DotKtKotcOptions>
+    <PowerSyncKtVersion>1.16.3</PowerSyncKtVersion>
+    <KermitVersion>2.2.0</KermitVersion>
+    <_Maven>https://repo1.maven.org/maven2/</_Maven>
+  </PropertyGroup>
+  <ItemGroup>
+    <QuayMavenSources Include="powersync-common" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb" Patch="$(MSBuildProjectDirectory)/powersync.patch"
+                      Url="$(_Maven)com/powersync/common/$(PowerSyncKtVersion)/common-$(PowerSyncKtVersion)-sources.jar"
+                      Sha256="E742D4A73D5DB114AFA1CA456B8B96FCBBB957133C4F973F84D9266642FD79E6" />
+    <QuayMavenSources Include="powersync-room" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb" Patch="$(MSBuildProjectDirectory)/integration-room.patch"
+                      Url="$(_Maven)com/powersync/integration-room/$(PowerSyncKtVersion)/integration-room-$(PowerSyncKtVersion)-sources.jar"
+                      Sha256="3CBE5464506E59E476A2F4238D6067656307C13E734F790D9D460B82C6E80129" />
+    <QuayMavenSources Include="kermit-core" Version="$(KermitVersion)"
+                      Url="$(_Maven)co/touchlab/kermit-core/$(KermitVersion)/kermit-core-$(KermitVersion)-sources.jar"
+                      Sha256="9E04EF3DA0F77E075F5E7931972C58A12A2F44C2BE7EFA249704886A69602C91" />
+    <QuayMavenSources Include="kermit" Version="$(KermitVersion)"
+                      Url="$(_Maven)co/touchlab/kermit/$(KermitVersion)/kermit-$(KermitVersion)-sources.jar"
+                      Sha256="F925573AD7904295294ABAC263178CB457E9E87DDF636E0A36FFDE702A65BFB8" />
+  </ItemGroup>
+  <Import Project="../../eng/MavenSources.targets" />
+  <PropertyGroup>
+    <_NonWeb>$(QuayMavenSourcesDir)powersync-common-$(PowerSyncKtVersion)/src/commonNonWeb/com/powersync/</_NonWeb>
+    <!-- Not used: attachments, RSocket, which is only for HTTP clients that can't hold back a stream, and what loads the core into Room's own driver. -->
+    <QuayMavenExclude>$(_NonWeb)attachments/**/*.kt;$(_NonWeb)sync/RSocketSupport.nonWeb.kt;$(QuayMavenSourcesDir)powersync-room-$(PowerSyncKtVersion)/src/commonNonWeb/com/powersync/integrations/room/PowerSyncExtension.kt</QuayMavenExclude>
+    <QuayMavenCommon>$(_NonWeb)ConnectionFactory.kt</QuayMavenCommon>
+  </PropertyGroup>
+  <ItemGroup>
+    <DotKtCommon Include="common/**/*.kt" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sqlite/Sqlite.ktproj" />
+    <PackageReference Include="DotKtX.AndroidX.Room3.Runtime" Version="$(DotKtXRoomVersion)" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Core" Version="$(DotKtXSerializationVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
+    <PackageReference Include="DotKtX.Kotlinx.Io" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Io.Ktor.Client" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Io.Ktor.Client.Plugins.Contentnegotiation" Version="$(QuayCiVersion)" />
+  </ItemGroup>
+</Project>

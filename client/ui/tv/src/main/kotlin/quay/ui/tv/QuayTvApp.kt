@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
@@ -24,6 +25,7 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.LocalTitlePreferenceScope
 import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.tv.TvPlayerDock
@@ -180,7 +182,9 @@ private fun QuayTvContent(
         // the activity starts clean instead of taking over the one before.
         is TvAuthState.SignedIn -> key(auth.session.server, auth.session.store.profileId.value) {
             ProvideArtwork(auth.session.store) {
-                TvSignedInApp(auth.session, library, dock = dock)
+                CompositionLocalProvider(LocalTitlePreferenceScope provides rememberCoroutineScope()) {
+                    TvSignedInApp(auth.session, library, dock = dock)
+                }
             }
         }
     }

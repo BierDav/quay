@@ -64,6 +64,9 @@ object QuayRail {
     /** Between two items, as Material's rail spaces them. */
     internal val ItemSpacing: Dp = 4.dp
 
+    /** On a TV, room between two items for the remote's ring around one of them. */
+    internal val TvItemSpacing: Dp = 12.dp
+
     /**
      * Account leaves the main items for the bottom edge only when at least this much would open up between them;
      * a shorter window (a phone in landscape) centres all items as one group instead.
@@ -165,10 +168,11 @@ internal fun QuayNavigationRail(
     topPadding: Dp = 0.dp,
     account: @Composable () -> Unit,
 ) {
+    val spacing = if (LocalTvMode.current) QuayRail.TvItemSpacing else QuayRail.ItemSpacing
     Layout(
         contents = listOf(
             {
-                Column(verticalArrangement = Arrangement.spacedBy(QuayRail.ItemSpacing)) { mainItems() }
+                Column(verticalArrangement = Arrangement.spacedBy(spacing)) { mainItems() }
             },
             account,
         ),
@@ -189,7 +193,7 @@ internal fun QuayNavigationRail(
             height = height,
             mainHeight = mainHeight,
             accountHeight = accountHeight,
-            spacing = QuayRail.ItemSpacing.roundToPx(),
+            spacing = spacing.roundToPx(),
             minAccountGap = QuayRail.MinAccountGap.roundToPx(),
         )
         layout(constraints.maxWidth, height) {

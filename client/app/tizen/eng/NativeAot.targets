@@ -1,0 +1,23 @@
+<Project>
+  <!--
+    For every project that publishes a native program: the ahead-of-time compiler (ilc) and its runtime, at least 11.0.1.
+    A program built with ilc 11.0.0 ends with SIGTRAP when it compares two maps (dotnet/runtime#136073), which a
+    MutableStateFlow with a map does at every update.
+  -->
+  <PropertyGroup>
+    <QuayMinimumIlcVersion>11.0.1</QuayMinimumIlcVersion>
+    <QuayIlcVersion Condition="'$(QuayIlcVersion)' == ''">11.0.1</QuayIlcVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="$(QuayIlcVersion)" />
+  </ItemGroup>
+  <Target Name="QuayCheckIlcVersion" BeforeTargets="PrepareForILLink;IlcCompile" DependsOnTargets="ResolveFrameworkReferences">
+    <PropertyGroup>
+      <_QuayIlc>@(ResolvedILCompilerPack->'%(NuGetPackageVersion)')</_QuayIlc>
+    </PropertyGroup>
+    <Error Condition="'$(_QuayIlc)' == ''" Text="Can't tell which version of ilc compiles this program." />
+    <Error Condition="$([MSBuild]::VersionLessThan('$(_QuayIlc)', '$(QuayMinimumIlcVersion)'))"
+           Text="ilc $(_QuayIlc) breaks comparing maps (dotnet/runtime#136073). Use $(QuayMinimumIlcVersion) or newer." />
+    <Message Importance="high" Text="ilc $(_QuayIlc)" />
+  </Target>
+</Project>

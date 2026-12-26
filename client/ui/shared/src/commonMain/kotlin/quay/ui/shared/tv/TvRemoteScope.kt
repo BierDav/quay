@@ -1,10 +1,9 @@
 package quay.ui.shared.tv
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -23,17 +22,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.FocusTargetModifierNode
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.getFocusedRect
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -44,42 +38,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-
-/** The ring around the focused item: its width, its gap to the item, and the dark halo that keeps it visible. */
-private val RING_WIDTH = 3.dp
-private val RING_GAP = 4.dp
-private val RING_HALO = 2.dp
-private val RING_CORNER = 14.dp
-
-/** Items at most this tall or wide get a fully round ring (pills, round icon buttons); bigger ones rounded corners. */
-private val ROUND_RING_MAX = 64.dp
-
-/** A focused item that covers this much of the screen both ways (the player's video) gets no ring. */
-private const val FULL_SCREEN_SHARE = 0.99f
-
-/**
- * After a key press the ring follows focus every frame until it has held still for [SETTLE_FRAMES] frames, for at
- * most [AWAKE_FRAMES] (a second at 60 Hz); otherwise it looks every [IDLE_LOOK_MS]. Each frame it asks for is a frame
- * the TV draws whole, so it asks for no more than it needs.
- */
-private const val SETTLE_FRAMES = 6
-private const val AWAKE_FRAMES = 60
-private const val IDLE_LOOK_MS = 500L
-
-/** How briskly the ring travels to the next item. */
-private const val RING_SPRING = Spring.StiffnessMediumLow
 
 /**
  * What [TvSnapScrolling] gives the scrolling containers under it: they don't scroll to the focused item themselves.
@@ -93,10 +55,10 @@ internal object TvNoFocusScroll : BringIntoViewSpec {
 /**
  * Runs [content] as a TV app driven by [remote]: the D-pad moves focus between whatever the screens make focusable,
  * a ring shows from across the room which item has it, and OK presses it. The remote's Back goes back one step
- * (closing the player, a page, then returning to Home) and calls [onExit] once there is nowhere left to go back to.
- * Something always holds focus, so the remote never presses keys into nothing: when the focused item goes away,
- * focus returns to the screen's first item. While not [active] (a player docked in a corner of the TV's pages, say),
- * it neither takes focus nor answers Back, and leaves both to the screens around it.
+ * (closing the player, a page, then returning to Home, to its top and to the rail) and calls [onExit] once there is
+ * nowhere left to go back to. Something always holds focus, so the remote never presses keys into nothing: when the
+ * focused item goes away, focus returns to the screen's first item. While not [active] (a player docked in a corner of
+ * the TV's pages, say), it neither takes focus nor answers Back, and leaves both to the screens around it.
  */
 @Composable
 fun TvRemoteScope(
@@ -135,6 +97,12 @@ fun TvRemoteScope(
 internal class TvFocusHost {
     var keyPresses = 0
 
+    /** Whether the remote is on its way up: the last key was Up, and no page has placed focus itself since. */
+    var goesUp = false
+
+    /** Shows the page from its top; there while what has focus belongs to that ([tvPageTop]). */
+    var showPageTop: (() -> Unit)? = null
+
     /** How many focused items show focus themselves ([tvShowsOwnFocus]): while any does, the ring stays off. */
     var ownFocus = 0
 
@@ -143,7 +111,31 @@ internal class TvFocusHost {
      * closing).
      */
     var onOwnFocusChanged: (() -> Unit)? = null
+
+    /** What the ring goes around while the item it belongs to has focus ([tvRingAround]), instead of that item. */
+    var ringFrame: TvRingFrame? = null
+
+    /** How many pages there are ([TvPageFocus]), the covered ones included. */
+    var pages = 0
+
+    /** The rail beside the pages. */
+    val rail = TvRail()
+
+    /** Gives focus back to the page on top; there while that page is at rest. */
     var restorePage: (() -> Boolean)? = null
+
+    /**
+     * Whether a page is on its way in or out. Until it is at rest no page can take focus, and the first thing that
+     * could is the rail's Home, which would be no answer to opening a page.
+     */
+    val pageMoves: Boolean get() = pages > 0 && restorePage == null
+
+    /** Whether what shows are pages that place focus themselves ([TvOwnPages]), and whether one of them has it now. */
+    var ownPages by mutableStateOf(false)
+    var inOwnPages = false
+
+    /** Whether OK is down: a menu that a long press opens ([TvLayer]) waits until it is up again. */
+    var okDown = false
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
 }
 
@@ -169,7 +161,14 @@ fun TvVerticalKeys(onKey: (KeyEvent) -> Boolean) {
  * off a TV.
  */
 @Composable
-fun Modifier.tvShowsOwnFocus(): Modifier {
+fun Modifier.tvShowsOwnFocus(): Modifier = tvShowsOwnFocus { it.isFocused }
+
+/** The same for a group whose items all show focus themselves. */
+@Composable
+private fun Modifier.tvShowsOwnFocusInside(): Modifier = tvShowsOwnFocus { it.hasFocus }
+
+@Composable
+private fun Modifier.tvShowsOwnFocus(isFocused: (FocusState) -> Boolean): Modifier {
     val host = LocalTvFocusHost.current ?: return this
     var focused by remember { mutableStateOf(false) }
     if (focused) {
@@ -182,8 +181,36 @@ fun Modifier.tvShowsOwnFocus(): Modifier {
             }
         }
     }
-    return onFocusChanged { focused = it.isFocused }
+    return onFocusChanged { focused = isFocused(it) }
 }
+
+/**
+ * Pages under a [TvRemoteScope] that were made for a TV and need nothing from it but the remote's Back: Android TV's
+ * (`ui/tv`), when they run elsewhere. For them the remote is as it is on Android TV: a key comes to what has focus
+ * first and moves focus only if nothing took it, no ring is drawn, and focus goes where the pages put it. When
+ * nothing has it, the next arrow key leads into them. The shared screens they show aren't in TV mode either.
+ */
+@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec
+@Composable
+fun TvOwnPages(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val host = checkNotNull(LocalTvFocusHost.current) { "TvOwnPages needs a TvRemoteScope" }
+    DisposableEffect(host) {
+        host.ownPages = true
+        onDispose { host.ownPages = false }
+    }
+    Box(modifier.tvShowsOwnFocusInside().onFocusChanged { host.inOwnPages = it.hasFocus }) {
+        CompositionLocalProvider(
+            LocalTvMode provides false,
+            LocalTvRemote provides null,
+            LocalTvFocusHost provides null,
+            LocalBringIntoViewSpec provides ComposesOwnScroll,
+            content = content,
+        )
+    }
+}
+
+/** Compose's own scrolling to the focused item, which [TvSnapScrolling] turns off. */
+internal object ComposesOwnScroll : BringIntoViewSpec
 
 @Suppress("CompositionLocalAllowlist") // Pages on a TV and the focus root above them coordinate who takes focus.
 internal val LocalTvFocusHost = staticCompositionLocalOf<TvFocusHost?> { null }
@@ -211,7 +238,7 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
     val focus = remember { TvRootFocus() }
     val host = remember { TvFocusHost() }
     val ring = remember(host) {
-        FocusRing { host.ownFocus > 0 }.also { ring ->
+        FocusRing(host).also { ring ->
             host.onOwnFocusChanged =
                 { ring.wake(glide = false) }
         }
@@ -230,8 +257,11 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
     LaunchedEffect(focus) {
         snapshotFlow { focus.onRoot }.collect { onRoot ->
             if (onRoot) {
-                withFrameNanos {}
-                if (focus.onRoot && host.restorePage?.invoke() != true) focusManager.moveFocus(FocusDirection.Enter)
+                // A page on its way in takes the focus itself once it is at rest.
+                do {
+                    withFrameNanos {}
+                } while (focus.onRoot && host.pageMoves)
+                if (focus.onRoot && !host.ownPages) host.passFocusOn(focusManager)
             }
         }
     }
@@ -250,18 +280,52 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
             // Up and down leave a text field too, as on Android TV; left and right stay with the field's cursor
             // and the player's seeking first, and move focus only when nothing under focus takes them.
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    host.keyPresses++
-                    ring.wake(glide = true)
-                }
-                event.isVertical() &&
-                    (host.verticalFirst?.invoke(event) == true || focusManager.moveFocus(event.direction()))
+                if (event.type == KeyEventType.KeyDown) ring.wake(glide = true)
+                host.takeKey(event, focusManager, focus.onRoot)
             }
-            .onKeyEvent { event -> event.isHorizontal() && focusManager.moveFocus(event.direction()) },
+            .onKeyEvent { event ->
+                (if (host.inOwnPages) event.isDirection() else event.isHorizontal()) &&
+                    focusManager.moveFocus(event.direction())
+            },
     ) {
         CompositionLocalProvider(LocalTvFocusHost provides host) { content() }
         Box(Modifier.matchParentSize().graphicsLayer().drawBehind { ring.draw(this) })
     }
+}
+
+/** Gives focus from the whole screen to the page on top, or where that has nothing for it to the first item. */
+private fun TvFocusHost.passFocusOn(focusManager: FocusManager) {
+    if (restorePage?.invoke() != true) focusManager.moveFocus(FocusDirection.Enter)
+}
+
+/**
+ * What the TV does with a key before anything under focus sees it; true when nothing else is to see it. A direction
+ * that comes while the screens still place focus themselves moves nothing: from the whole screen, which has the focus
+ * then ([onRoot]), each one would lead to the rail, and on a page that is being covered to an item nobody sees.
+ */
+private fun TvFocusHost.takeKey(event: KeyEvent, focusManager: FocusManager, onRoot: Boolean): Boolean {
+    val down = event.type == KeyEventType.KeyDown
+    if (event.isOk()) okDown = down
+    if (inOwnPages) return false
+    val taken = event.isVertical() && verticalFirst?.invoke(event) == true
+    val placing = pageMoves || onRoot
+    if (placing && !taken && event.isDirection()) {
+        if (!pageMoves) passFocusOn(focusManager)
+        return true
+    }
+    if (down) {
+        keyPresses++
+        goesUp = event.key == Key.DirectionUp
+    }
+    return taken || (event.isVertical() && moveFocus(focusManager, event.direction()))
+}
+
+/** Moves focus up or down. Up shows the page's top instead where nothing above takes focus. */
+private fun TvFocusHost.moveFocus(focusManager: FocusManager, direction: FocusDirection): Boolean {
+    if (focusManager.moveFocus(direction)) return true
+    val showTop = showPageTop.takeIf { direction == FocusDirection.Up } ?: return false
+    showTop()
+    return true
 }
 
 @Stable
@@ -270,13 +334,20 @@ private class TvRootFocus {
     var onRoot by mutableStateOf(false)
 }
 
-private fun KeyEvent.isVertical(): Boolean =
+/** The keys a focused item takes for a press of the remote's OK. */
+internal fun KeyEvent.isOk(): Boolean = key in OkKeys
+
+private val OkKeys = setOf(Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar)
+
+internal fun KeyEvent.isVertical(): Boolean =
     type == KeyEventType.KeyDown && (key == Key.DirectionUp || key == Key.DirectionDown)
 
-private fun KeyEvent.isHorizontal(): Boolean =
+internal fun KeyEvent.isHorizontal(): Boolean =
     type == KeyEventType.KeyDown && (key == Key.DirectionLeft || key == Key.DirectionRight)
 
-private fun KeyEvent.direction(): FocusDirection = when (key) {
+internal fun KeyEvent.isDirection(): Boolean = isVertical() || isHorizontal()
+
+internal fun KeyEvent.direction(): FocusDirection = when (key) {
     Key.DirectionUp -> FocusDirection.Up
     Key.DirectionDown -> FocusDirection.Down
     Key.DirectionLeft -> FocusDirection.Left
@@ -298,105 +369,12 @@ private class FocusRingTargetNode(private var ring: FocusRing) : DelegatingNode(
     private val target = delegate(FocusTargetModifierNode())
 
     fun connect(to: FocusRing) {
-        if (to !== ring) ring.focusedRect = { null }
+        if (to !== ring) ring.release()
         ring = to
-        if (isAttached) link()
+        if (isAttached) ring.watch(target)
     }
 
-    override fun onAttach() = link()
+    override fun onAttach() = ring.watch(target)
 
-    private fun link() {
-        ring.focusedRect = { target.getFocusedRect() }
-        ring.size = { requireLayoutCoordinates().size.toSize() }
-    }
-
-    override fun onDetach() {
-        ring.focusedRect = { null }
-    }
+    override fun onDetach() = ring.release()
 }
-
-/**
- * The ring around the focused item, drawn over everything at the root, so every focusable item of the shared screens
- * shows focus the same way without drawing it itself; none while the item shows focus itself ([itemShowsFocus]).
- * Compose doesn't say when the focused item moves, so the ring looks every frame after each key press until focus has
- * come to rest (gliding from item to item as the remote moves it), and twice a second otherwise.
- */
-@Stable
-private class FocusRing(private val itemShowsFocus: () -> Boolean) {
-    var focusedRect: () -> Rect? = { null }
-    var size: () -> Size = { Size.Zero }
-    var onRoot = false
-    private val wakes = Channel<Boolean>(Channel.CONFLATED)
-    private val bounds = Animatable(Rect.Zero, Rect.VectorConverter)
-    private var shown by mutableStateOf(false)
-
-    /** Something may have moved focus; [glide] when it was the remote, so the ring travels to the next item. */
-    fun wake(glide: Boolean) {
-        wakes.trySend(glide)
-    }
-
-    suspend fun follow() = coroutineScope {
-        var target: Rect? = null
-        var glide = false
-        var travel: Job? = null
-        while (true) {
-            var frames = 0
-            var still = 0
-            while (frames < AWAKE_FRAMES && (still < SETTLE_FRAMES || travel?.isActive == true)) {
-                frames++
-                still++
-                val next = withFrameNanos { measure() }
-                wakes.tryReceive().getOrNull()?.let {
-                    glide = glide || it
-                    still = 0
-                }
-                if (next != target) {
-                    still = 0
-                    target = next
-                    travel?.cancel()
-                    travel = null
-                    when {
-                        next == null -> shown = false
-
-                        shown && glide -> travel = launch { bounds.animateTo(next, spring(stiffness = RING_SPRING)) }
-
-                        else -> {
-                            bounds.snapTo(next)
-                            shown = true
-                        }
-                    }
-                }
-            }
-            glide = withTimeoutOrNull(IDLE_LOOK_MS) { wakes.receive() } ?: false
-        }
-    }
-
-    private fun measure(): Rect? {
-        if (onRoot || itemShowsFocus()) return null
-        val rect = focusedRect() ?: return null
-        return rect.takeUnless { it.isEmpty || it.covers(size()) }
-    }
-
-    fun draw(scope: DrawScope) = with(scope) {
-        if (shown) drawRing(bounds.value)
-    }
-}
-
-private fun DrawScope.drawRing(rect: Rect) {
-    val gap = RING_GAP.toPx()
-    val width = RING_WIDTH.toPx()
-    val halo = RING_HALO.toPx()
-    val round = minOf(rect.width, rect.height) <= ROUND_RING_MAX.toPx()
-    val radius = if (round) minOf(rect.width, rect.height) / 2 else RING_CORNER.toPx()
-    // Around the item, but never past the screen's edge: an item as wide as the screen (the hero) gets it inside.
-    val edge = width / 2 + halo
-    val screen = Rect(edge, edge, size.width - edge, size.height - edge)
-    val ring = rect.inflate(gap + width / 2).intersect(screen)
-    val corner = CornerRadius(radius + gap + width / 2)
-    // The halo runs along both sides of the white line, so the ring reads on bright artwork and dark pages alike.
-    drawRoundRect(Color.Black.copy(alpha = 0.55f), ring.topLeft, ring.size, corner, Stroke(width + 2 * halo))
-    drawRoundRect(Color.White, ring.topLeft, ring.size, corner, Stroke(width))
-}
-
-private fun Rect.covers(screen: Size): Boolean =
-    width >= screen.width * FULL_SCREEN_SHARE && height >= screen.height * FULL_SCREEN_SHARE

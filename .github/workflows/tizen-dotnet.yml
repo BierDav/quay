@@ -1,0 +1,262 @@
+name: Tizen .NET (DotKt)
+
+# Quay's shared code compiled to .NET by DotKt for Samsung TVs (client/app/tizen, docs/tizen-dotnet.md):
+# - data-layer tests PowerSync's SDK against a sync service on the same machine, and runs core/data's own tests (its src/jvmTest) with
+#   Room, on the .NET runtime and compiled ahead of time by NativeAOT.
+# - api runs core/api, core/data and signing in on the TV against a fake server on the same machine and compares what they
+#   exchange with api/openapi.yaml.
+# Both must pass.
+# - screens draws every page of Quay and signing in, operated with the remote, against the same server. Must pass.
+# - compile builds Quay's own modules against the CLR ports from the BierDav forks. ILVerify checks the result, and a scanner
+#   looks for the code that DotKt is known to get wrong.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, t3/tizen-dotnet]
+    paths:
+      - "client/app/tizen/**"
+      - "client/gradle/libs.versions.toml"
+      - "api/openapi.yaml"
+      - "client/core/api/**"
+      - "client/core/data/**"
+      - "client/core/player/src/jvmMain/kotlin/quay/player/PreviewPlayer.kt"
+      - "client/ui/shared/src/commonMain/kotlin/quay/ui/shared/pairing/TvPairing.kt"
+      - "client/ui/tv/src/main/**"
+      - ".github/workflows/tizen-dotnet.yml"
+
+concurrency:
+  group: tizen-dotnet-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  GH_TOKEN: ${{ github.token }}
+
+defaults:
+  run:
+    # Named, so that it runs with pipefail: a command piped into tee must still fail its step.
+    shell: bash
+    working-directory: client/app/tizen
+
+jobs:
+  data-layer:
+    name: Data layer (${{ matrix.rid }}, ${{ matrix.mode }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64, mode: NativeAOT }
+          - { os: macos-latest, rid: osx-arm64, mode: NativeAOT }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64, mode: runtime }
+          - { os: macos-latest, rid: osx-arm64, mode: runtime }
+          - { os: ubuntu-latest, rid: linux-x64, mode: runtime }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          # .NET 11 only for its ahead-of-time compiler (clrLib/tests/Aot).
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-tizen-${{ matrix.rid }}-${{ hashFiles('client/app/tizen/**/*.*proj', 'client/app/tizen/*.props', 'client/app/tizen/global.json') }}
+          restore-keys: nuget-tizen-${{ matrix.rid }}-
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py
+      - name: Generate sources
+        run: eng/generate-sources.sh data
+      - name: Test on the .NET runtime
+        if: matrix.mode == 'runtime'
+        run: |
+          dotnet build clrLib/tests/DataTests.ktproj -c Release -o artifacts/data
+          dotnet artifacts/data/DataTests.dll
+      - name: Verify the compiled code
+        if: matrix.mode == 'runtime'
+        run: eng/check-il.py artifacts/data/{DataTests,Quay.*}.dll
+      - name: Compile with NativeAOT
+        if: matrix.mode == 'NativeAOT'
+        run: dotnet publish clrLib/tests/Aot -c Release -r ${{ matrix.rid }} -o artifacts/aot
+      - name: Test the native program
+        if: matrix.mode == 'NativeAOT'
+        timeout-minutes: 6
+        run: |
+          ls -l artifacts/aot
+          artifacts/aot/DataTestsAot | tee test.log
+          # ilc 11.0.0 breaks comparing maps (eng/NativeAot.targets), so these two must have run.
+          grep -x 'ok    compares maps' test.log
+          grep -x 'ok    updates a flow that holds a map' test.log
+
+  api:
+    name: API and data (${{ matrix.rid }}, ${{ matrix.mode }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64, mode: NativeAOT }
+          - { os: macos-latest, rid: osx-arm64, mode: NativeAOT }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64, mode: runtime }
+          - { os: ubuntu-latest, rid: linux-x64, mode: runtime }
+    env:
+      # MSBuild reads it from here, and a test compares it with what the app has. Not a real server.
+      quayServerUrl: https://quay.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py
+      - name: Generate sources
+        run: eng/generate-sources.sh data
+      - name: Compile for the .NET runtime
+        if: matrix.mode == 'runtime'
+        run: dotnet build tests/Api -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true -o artifacts/api
+      - name: Compile with NativeAOT
+        if: matrix.mode == 'NativeAOT'
+        run: |
+          dotnet publish tests/Api/Aot -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true -r ${{ matrix.rid }} -o artifacts/api
+          ls -l artifacts/api/ApiTestsAot
+      - name: Test
+        timeout-minutes: 5
+        run: ${{ matrix.mode == 'NativeAOT' && 'artifacts/api/ApiTestsAot' || 'dotnet artifacts/api/ApiTests.dll' }}
+      - name: Verify the compiled code
+        if: matrix.mode == 'runtime'
+        run: eng/check-il.py artifacts/api/{ApiTests,Quay.*}.dll
+      - name: Compare the requests and answers with api/openapi.yaml
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install -q pyyaml jsonschema
+          "$RUNNER_TEMP/python/bin/python" eng/check-contract.py artifacts/api/requests.jsonl
+
+  compile:
+    name: Compile Quay (${{ matrix.modules }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # data: core/api and core/data only. core: core/player and core/ui as well.
+        modules: [data, core, all]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py | tee artifacts-ports.md
+      - name: Generate sources
+        run: eng/generate-sources.sh ${{ matrix.modules }}
+      - name: Compile
+        run: |
+          dotnet build Quay.Tizen.ktproj -p:QuayModules=${{ matrix.modules }} -p:QuayOnlyAvailablePackages=true -p:DotKtBirFormat=json \
+            -p:CopyLocalLockFileAssemblies=true > build.log 2>&1 \
+            || { echo "Did not compile; see the report."; exit 1; }
+      - name: Verify the compiled code
+        run: |
+          eng/check-il.py artifacts/bin/Quay.Tizen/Debug/net10.0/Quay.Tizen.dll
+          # Of what it looks for, the patched DotKt still gets these two wrong, without an error and without ILVerify noticing.
+          eng/find-dotkt-bugs.py artifacts/obj/Quay.Tizen > bugs.txt || [ $? = 1 ]
+          ! grep -E '^BAD .* (sam|substring) ' bugs.txt
+      - name: Test the Material icons and the image loader
+        if: matrix.modules == 'core'
+        run: dotnet run --project tests/Ui -c Release
+      - name: Report
+        if: always() && hashFiles('client/app/tizen/build.log') != ''
+        run: |
+          {
+            echo "## Quay on .NET (${{ matrix.modules }})"
+            eng/report-errors.py build.log ${{ matrix.modules }}
+            echo; echo "### Ports"; cat artifacts-ports.md
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tizen-dotnet-${{ matrix.modules }}
+          path: |
+            client/app/tizen/build.log
+            client/app/tizen/artifacts-ports.md
+
+  screens:
+    name: Screens and pages (linux-arm64, runtime)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py && eng/fetch-ports.py --tizen-host
+      - name: Generate sources
+        run: eng/generate-sources.sh all
+      - name: Compile
+        run: |
+          dotnet build tests/Screens -c Debug -o artifacts/screens > build.log 2>&1 \
+            || { grep -E 'error' build.log | sort -u | cut -c1-600 | head -40; exit 1; }
+          gh release download ci-clr-native-desktop -R BierDav/skiko -p libskiko-linux-arm64.so -O artifacts/screens/libskiko.so
+      - name: Test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgl1 libfontconfig1 >/dev/null
+          mkdir pictures && timeout 1200 dotnet artifacts/screens/Screens.dll pictures
+      - name: Test Android TV's own screens
+        if: always()
+        run: mkdir -p pictures/android-tv && timeout 600 dotnet artifacts/screens/Screens.dll pictures/android-tv 1080 android
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens-linux-arm64, path: client/app/tizen/pictures }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens-program
+          retention-days: 3
+          path: |
+            client/app/tizen/artifacts/screens
+            !client/app/tizen/artifacts/screens/libskiko.so

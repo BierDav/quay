@@ -1,0 +1,38 @@
+<Project Sdk="DotKt.Sdk">
+  <!--
+    Quay's screens as a scene for the TV host: what ../library exports as the C functions of tvscene.h. What draws a Compose UI
+    with Skia into the host's GL surface comes from BierDav/dotktx.compose.tizen (eng/fetch-ports.py).
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>QuayScene</AssemblyName>
+    <DotKtKotcOptions>-opt-in=org.jetbrains.skiko.InternalSkikoApi -opt-in=androidx.compose.ui.InternalComposeUiApi -opt-in=androidx.compose.ui.ExperimentalComposeUiApi</DotKtKotcOptions>
+    <_TizenKotlin>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/kotlin/</_TizenKotlin>
+  </PropertyGroup>
+  <ItemGroup>
+    <KotlinCompile Include="$(_TizenKotlin)SkiaScene/SkiaContent.kt;$(_TizenKotlin)SkiaScene/SkiaTvScene.kt" />
+    <KotlinCompile Include="$(_TizenKotlin)ComposeScene/ComposeContent.kt;$(_TizenKotlin)ComposeScene/TvTextInput.kt;$(_TizenKotlin)ComposeScene/RemoteKeys.kt" />
+    <KotlinCompile Include="$(_TizenKotlin)ComposeScene/RowPreparation.kt" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Quay.Tizen.ktproj" />
+    <PackageReference Include="DotKtX.Compose.Tizen.SceneApi" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
+  </ItemGroup>
+
+  <!-- The app's version, for its reports: the manifest's, which the TV shows. -->
+  <Target Name="WriteAppVersion" BeforeTargets="DotKtComputeCompileOptions" DependsOnTargets="PrepareForBuild">
+    <PropertyGroup>
+      <_AppManifest>$(MSBuildThisFileDirectory)../host/tizen-manifest.xml</_AppManifest>
+      <_AppVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_AppManifest)')), '(?&lt;=package="[^"]+" version=")[0-9.]+').Value)</_AppVersion>
+      <_AppVersionFile>$(IntermediateOutputPath)AppVersion.kt</_AppVersionFile>
+    </PropertyGroup>
+    <Error Condition="'$(_AppVersion)' == ''" Text="No version found in tizen-manifest.xml" />
+    <WriteLinesToFile File="$(_AppVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="package quay.tizen.scene;;internal const val APP_VERSION: String = &quot;$(_AppVersion)&quot;" />
+    <ItemGroup>
+      <KotlinCompile Include="$(_AppVersionFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

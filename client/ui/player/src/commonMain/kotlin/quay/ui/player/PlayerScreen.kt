@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -15,7 +16,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nucleusframework.mediaplayer.VideoPlayerState
@@ -29,6 +35,8 @@ import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.rememberNextEpisode
+import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TV_SUBTITLE_WIDTH_DP
 
 /**
  * Full-window player for the macOS app and the browser: a [PlayerSession] on Nucleus's player, shown by the screen
@@ -140,14 +148,32 @@ private fun rememberPlayerNextEpisode(
 private fun PlayerSubtitles(playback: PlayerSession, bottom: Dp, modifier: Modifier = Modifier) {
     val player = playback.player
     val cues = if (playerOwnsSubtitles) player.cues else emptyList()
-    Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom), contentAlignment = Alignment.BottomCenter) {
-        if (cues.isNotEmpty()) {
-            Text(
-                cues.joinToString("\n"),
-                style = player.subtitleTextStyle.copy(textAlign = TextAlign.Center),
-                modifier = Modifier.background(player.subtitleBackgroundColor, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-        }
+    Box(modifier.padding(bottom = bottom), contentAlignment = Alignment.BottomCenter) {
+        if (cues.isNotEmpty()) Subtitle(cues, player.subtitleTextStyle, player.subtitleBackgroundColor)
     }
+}
+
+@Composable
+internal fun Subtitle(cues: List<String>, style: TextStyle, background: Color) {
+    CompositionLocalProvider(LocalDensity provides subtitleDensity()) {
+        Text(
+            cues.joinToString("\n"),
+            style = style.copy(textAlign = TextAlign.Center),
+            modifier = Modifier.padding(horizontal = 48.dp)
+                .background(background, RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/**
+ * On a TV, subtitles are as large as on a screen [TV_SUBTITLE_WIDTH_DP] wide, however small the app's own pages are:
+ * nobody leans forward to read them.
+ */
+@Composable
+private fun subtitleDensity(): Density {
+    val density = LocalDensity.current
+    if (!LocalTvMode.current) return density
+    val width = LocalWindowInfo.current.containerSize.width
+    return Density(width.coerceAtLeast(1) / TV_SUBTITLE_WIDTH_DP, density.fontScale)
 }

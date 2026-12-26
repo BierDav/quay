@@ -1,0 +1,352 @@
+name: Tizen TV app
+
+# client/app/tizen/app: Quay as an app for Samsung TVs. Compiles it into a native library for the TV (soft-float ARM), runs that in
+# Tizen 9.0's own .NET 6.0.9 under QEMU without a screen, and packs the TPK. Nothing here runs on a TV.
+# DotKt may fail to compile it after any change to a source (docs/tizen-dotnet.md); then this fails and says so.
+
+on:
+  workflow_dispatch:
+    inputs:
+      screens:
+        description: Whose pages the app shows (QuayTvScreens)
+        type: choice
+        options: [android, shared]
+  push:
+    branches: [main, t3/tizen-dotnet]
+    paths:
+      - "client/app/tizen/**"
+      - "client/gradle/libs.versions.toml"
+      - "api/openapi.yaml"
+      - "client/core/*/src/commonMain/**"
+      - "client/core/*/src/nonWebMain/**"
+      - "client/core/player/src/jvmMain/kotlin/quay/player/PreviewPlayer.kt"
+      - "client/ui/*/src/commonMain/**"
+      - "client/ui/tv/src/main/**"
+      - ".github/workflows/tizen-app.yml"
+
+concurrency:
+  group: tizen-app-${{ github.ref }}-${{ inputs.screens || 'android' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # As in eng/NativeAotVersion.targets of BierDav/dotktx.compose.tizen, whose release has the static libraries for the TV.
+  DOTNET_AOT: 11.0.1
+  GH_TOKEN: ${{ github.token }}
+  # Android TV's own screens, or the desktop's in TV mode: Quay.Tizen.ktproj. Both are in the app and tested; this is what it shows.
+  QuayTvScreens: ${{ inputs.screens || 'android' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: client/app/tizen
+
+jobs:
+  # QEMU with a patch: BierDav/dotktx.compose.tizen, docs/clr-notes.md. And the parts of Tizen 9.0 to link with.
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the TV host's sources
+        run: eng/fetch-ports.py --tizen-host
+      - uses: actions/cache@v4
+        id: qemu
+        with: { path: client/app/tizen/qemu-arm, key: qemu-arm-10.2.1-thumb-pc-1 }
+      - name: Build QEMU
+        if: steps.qemu.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build pkg-config libglib2.0-dev python3-venv flex bison >/dev/null
+          mkdir q && curl -sSfL https://download.qemu.org/qemu-10.2.1.tar.xz | tar -xJ -C q --strip-components=1
+          cd q
+          python3 - <<'P'
+          p = "linux-user/arm/signal.c"
+          s = open(p).read()
+          a = "    cpsr_write(env, cpsr, CPSR_USER | CPSR_EXEC, CPSRWriteByInstr);\n\n    err |= !valid_user_regs(env);"
+          assert s.count(a) == 1
+          s = s.replace(a, a.replace("\n\n", "\n    env->regs[15] &= env->thumb ? ~1u : ~3u;\n\n"))
+          open(p, "w").write(s)
+          P
+          ./configure --target-list=arm-linux-user --static --disable-system --disable-tools --disable-docs >/dev/null
+          ninja -C build qemu-arm && cp build/qemu-arm ..
+      - uses: actions/cache@v4
+        id: rootfs
+        with:
+          path: client/app/tizen/rootfs-build.tar.gz
+          key: tizen9-rootfs-build-${{ hashFiles('client/app/tizen/artifacts/tizen-host/eng/tizen-rootfs.py') }}
+      - name: Fetch what to link with from Tizen 9.0
+        if: steps.rootfs.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libarchive-tools >/dev/null
+          python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 build gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel \
+            libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
+            libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release
+          tar -czf rootfs-build.tar.gz -C build .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tools
+          path: |
+            client/app/tizen/qemu-arm
+            client/app/tizen/rootfs-build.tar.gz
+          compression-level: 0
+
+  # Schmäh translates only texts that main has uploaded.
+  texts:
+    name: Texts are main's
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, filter: "blob:none" }
+      - run: eng/check-texts.sh
+
+  library:
+    name: Library (${{ matrix.rid }})
+    needs: tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-armel]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: zulu, java-version: "25" }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x\n11.0.x" }
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - uses: actions/download-artifact@v4
+        with: { name: tools, path: client/app/tizen }
+      - name: Install the linker
+        run: sudo apt-get update -q && sudo apt-get install -yq lld llvm clang libarchive-tools >/dev/null
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py && eng/fetch-ports.py --app
+      - name: Generate sources
+        run: eng/generate-sources.sh all
+      - name: Compile
+        run: |
+          options=(-p:SkikoDir="$PWD/artifacts/skiko/${{ matrix.rid }}" -p:QuayOnlyAvailablePackages=true)
+          if [ ${{ matrix.rid }} = linux-armel ]; then
+            mkdir build pack && tar -xzf rootfs-build.tar.gz -C build
+            gh release download ci-nativeaot-armel -R BierDav/dotktx.compose.tizen -p "nativeaot-linux-armel-$DOTNET_AOT.tar.gz" -O - | tar -xz -C pack
+            options+=(-r linux-arm -p:Armel=true -p:ArmelPackDir="$PWD/pack" -p:SysRoot="$PWD/build")
+          else
+            options+=(-r linux-x64)
+          fi
+          dotnet publish app/library -c Release -o out "${options[@]}" > build.log 2>&1 \
+            || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; eng/report-errors.py build.log all; exit 1; }
+          grep -E 'AotRoots:|NativeAOT:' build.log; ls -l out
+          mkdir lib && cp out/*.so lib/
+          if [ ${{ matrix.rid }} = linux-armel ]; then
+            dotnet publish clrLib/tests/Aot -c Release -o data "${options[@]}" > build.log 2>&1 \
+              || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; exit 1; }
+          fi
+      - name: Check that the TV can load the libraries
+        if: matrix.rid == 'linux-armel'
+        run: |
+          cp artifacts/tls/*.so lib/
+          for l in lib/*.so data/DataTestsAot; do echo "== $l"; bash artifacts/tizen-host/eng/check-armel.sh "$l" 2.30; done
+      - uses: actions/upload-artifact@v4
+        with: { name: "library-${{ matrix.rid }}", path: client/app/tizen/lib }
+      - uses: actions/upload-artifact@v4
+        if: matrix.rid == 'linux-armel'
+        with:
+          name: data-linux-armel
+          # And the database of a released version, which its tests update.
+          path: |
+            client/app/tizen/data/DataTestsAot
+            client/app/tizen/data/*.zip
+      - name: Compile the test
+        if: matrix.rid == 'linux-x64'
+        run: |
+          dotnet build app/test -c Release -o out-test/test
+          dotnet build app/test/Server -c Release -o out-test/server
+      - uses: actions/upload-artifact@v4
+        if: matrix.rid == 'linux-x64'
+        with: { name: test, path: client/app/tizen/out-test }
+
+  # tests/Screens as a program for the TV's processor: Quay's pages and the player, with the remote's keys.
+  pages:
+    name: Pages (linux-armel)
+    needs: tools
+    runs-on: ubuntu-latest
+    # Under QEMU the shared screens alone can take over 50 minutes. Leave room for both layouts and the build.
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: zulu, java-version: "25" }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x\n11.0.x" }
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - uses: actions/download-artifact@v4
+        with: { name: tools, path: client/app/tizen }
+      - name: Install the linker
+        run: sudo apt-get update -q && sudo apt-get install -yq lld llvm clang libarchive-tools >/dev/null
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py && eng/fetch-ports.py --app
+      - name: Generate sources
+        run: eng/generate-sources.sh all
+      - name: Compile
+        run: |
+          mkdir build pack && tar -xzf rootfs-build.tar.gz -C build
+          gh release download ci-nativeaot-armel -R BierDav/dotktx.compose.tizen -p "nativeaot-linux-armel-$DOTNET_AOT.tar.gz" -O - | tar -xz -C pack
+          dotnet publish tests/Screens/Aot -c Release -o screens -r linux-arm -p:Armel=true -p:ArmelPackDir="$PWD/pack" -p:SysRoot="$PWD/build" \
+            -p:SkikoDir="$PWD/artifacts/skiko/linux-armel" -p:QuayOnlyAvailablePackages=true > build.log 2>&1 \
+            || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; eng/report-errors.py build.log all; exit 1; }
+          cp artifacts/skiko/linux-armel/libskiko.so screens/ && ls -l screens
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "quay-tizen9-armel-${{ hashFiles('client/app/tizen/eng/fetch-ports.py') }}" }
+      - name: Test
+        run: |
+          artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9
+          python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 # the app brings its own
+          chmod +x qemu-arm && mkdir pictures
+          timeout 4200 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH="$PWD/screens" screens/ScreensAot pictures 540
+      - name: Test Android TV's own screens
+        if: always()
+        run: |
+          mkdir -p pictures/android-tv
+          timeout 2100 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH="$PWD/screens" screens/ScreensAot pictures/android-tv 540 android
+      - name: Test the fonts again with Tizen's own
+        # Until here there is no font but Quay's.
+        if: always()
+        run: |
+          python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 default-fonts-sdk default-fonts-fc-sdk
+          # Links to absolute paths, which QEMU follows on this computer: without its configuration, no font has a name anyone asks for.
+          for link in /tmp/tizen9/etc/fonts/conf.d/*.conf; do
+            file=/tmp/tizen9$(readlink "$link") && [ -f "$file" ] && cp --remove-destination "$file" "$link"
+          done
+          mkdir -p pictures/tizen-fonts
+          timeout 600 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH="$PWD/screens" screens/ScreensAot pictures/tizen-fonts 540 system-fonts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pages-linux-armel, path: client/app/tizen/pictures }
+
+  test:
+    name: Test (${{ matrix.rid }}${{ matrix.system && ', with Tizen''s OpenSSL, certificates and time zones' || '' }}${{ matrix.from && format(', updated from {0}', matrix.from) || '' }})
+    needs: library
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64 }
+          # Tizen's .NET, and nothing else an app may want.
+          - { rid: linux-armel }
+          - { rid: linux-armel, system: true }
+          # The published version signs in, and this one goes on with its data.
+          - { rid: linux-armel, from: ci-clr-quay-0.4.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "6.0.x\n10.0.x" }
+      - uses: actions/download-artifact@v4
+        with: { name: "library-${{ matrix.rid }}", path: client/app/tizen/lib }
+      - uses: actions/download-artifact@v4
+        with: { name: test, path: client/app/tizen/out-test }
+      - uses: actions/download-artifact@v4
+        if: matrix.rid == 'linux-armel'
+        with: { name: tools, path: client/app/tizen }
+      - uses: actions/cache@v4
+        if: matrix.rid == 'linux-armel'
+        with: { path: /tmp/tizen9/.rpms, key: "quay-tizen9-armel-${{ hashFiles('client/app/tizen/eng/fetch-ports.py') }}" }
+      - name: Install Mesa
+        if: matrix.rid == 'linux-x64'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgles2 libgl1 libgl1-mesa-dri libegl-mesa0 libfontconfig1 >/dev/null
+      - name: Unpack Tizen 9.0
+        if: matrix.rid == 'linux-armel'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libarchive-tools >/dev/null
+          eng/fetch-ports.py --tizen-host
+          artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9
+          if [ "${{ matrix.system }}" = true ]; then
+            python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 ca-certificates tzdata
+            find /tmp/tizen9/etc/ssl /tmp/tizen9/usr/share/zoneinfo -maxdepth 1 -ls | sed -n '1,40p'
+          fi
+      - uses: actions/download-artifact@v4
+        if: matrix.rid == 'linux-armel'
+        with: { name: data-linux-armel, path: client/app/tizen/data }
+      # With this computer's time zones: from Tizen's files .NET gets Chile's day of 25 hours wrong (docs/tizen-dotnet.md).
+      - name: Test the data layer, with the SQLite that the library contains
+        if: matrix.rid == 'linux-armel' && !matrix.system && !matrix.from
+        run: |
+          # core/data makes ids with .NET's cryptography. The app brings the OpenSSL for that, and is tested on a system without one.
+          cp -a /tmp/tizen9 /tmp/tizen9-openssl
+          python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9-openssl libopenssl3
+          chmod +x qemu-arm data/DataTestsAot
+          timeout 2400 ./qemu-arm -L /tmp/tizen9-openssl data/DataTestsAot
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -n "${{ matrix.from }}" ]; then
+            gh release download "${{ matrix.from }}" -R BierDav/dotktx.compose.tizen -p Quay.tpk -O published.tpk
+            unzip -q published.tpk 'lib/*' -d published && export QUAY_FROM=$PWD/published/lib
+          fi
+          app/test/run.sh ${{ matrix.rid }} lib out-test pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}${{ matrix.from && format('-from-{0}', matrix.from) || '' }}", path: client/app/tizen/pictures }
+
+  tpk:
+    name: TPK
+    needs: library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/download-artifact@v4
+        with: { name: library-linux-armel, path: client/app/tizen/artifacts/app-armel }
+      - name: Fetch the TV host's sources
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -q && sudo apt-get install -yq qemu-user libarchive-tools >/dev/null
+          eng/fetch-ports.py --app
+      - name: Test when the screen stays on
+        run: dotnet build tests/Host -v q -o host-tests && dotnet host-tests/HostTests.dll
+      - name: Install the Tizen workload
+        working-directory: client/app/tizen/app/host
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+      - name: Pack
+        working-directory: client/app/tizen/app/host
+        run: dotnet build Quay.csproj -c Release
+      - name: Check the TPK
+        run: |
+          cp "$(find artifacts/bin/Quay app/host/bin -name '*.tpk' 2>/dev/null | head -1)" Quay.tpk
+          app/check-tpk.sh Quay.tpk
+      - name: Compile its methods on Tizen 9.0's .NET
+        run: |
+          artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9
+          dotnet build artifacts/tizen-host/tests/TizenCompileCheck -c Release -v q -o check
+          unzip -q Quay.tpk -d app-unpacked
+          timeout 300 artifacts/tizen-host/tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/check/TizenCompileCheck.dll" "$PWD"/app-unpacked/bin/*.dll
+      - name: Sign it like the installer
+        env: { VERSION: 3.3.1 }
+        run: |
+          curl -sSfL "https://github.com/Apps2Samsung/Apps2Samsung/releases/download/v$VERSION/Apps2Samsung.Cli-v$VERSION-linux-x64.tar.gz" | tar xz
+          cli=$(find . -name apps2samsung-cli -type f | head -1)
+          "$cli" sign Quay.tpk -o signed.tpk --tizen-cert public --yes
+          for s in author-signature.xml signature1.xml; do unzip -p signed.tpk $s | grep -q libtvscene.so; done
+      - uses: actions/upload-artifact@v4
+        with: { name: Quay.tpk, path: client/app/tizen/Quay.tpk }

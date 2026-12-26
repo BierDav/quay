@@ -80,6 +80,8 @@ internal class TvFocusMemory(initialKey: String?) {
     var page: PageMemory? = null
 
     fun onFocused(key: String) {
+        // A late row and the fallback timer must leave the viewer's new selection alone.
+        restoreKey = null
         focusedKey = key
         page?.focus = key
     }
@@ -102,6 +104,7 @@ internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String, track:
         if (restore != key) return@LaunchedEffect
         // Wait for layout so the request reaches an attached node.
         withFrameNanos {}
+        if (memory.restoreKey != key) return@LaunchedEffect
         if (runCatching { requester.requestFocus() }.isSuccess && memory.restoreKey == key) {
             memory.restoreKey = null
         }
