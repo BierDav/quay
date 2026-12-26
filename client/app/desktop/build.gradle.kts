@@ -113,7 +113,8 @@ nucleus.application {
 
     nativeDistributions {
         targetFormats(TargetFormat.Dmg)
-        modules("jdk.httpserver", "java.prefs")
+        // Overdub verifies the signature of each update with the JDK's EC provider.
+        modules("jdk.httpserver", "java.prefs", "jdk.crypto.ec")
         packageName = "Quay"
         // Release builds pass the CI-assigned version (-Pquay.version=0.1.23).
         packageVersion = providers.gradleProperty("quay.version").getOrElse("0.1.0")

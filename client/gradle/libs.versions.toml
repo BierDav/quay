@@ -1,5 +1,6 @@
 [versions]
 kotlin = "2.5.0"
+overdub = "0.1.0-beta.2"
 agp = "9.5.3"
 compose = "1.13.0"
 compose-material-icons = "1.7.3"
@@ -165,6 +166,7 @@ androidx-media3-test-utils = { module = "androidx.media3:media3-test-utils", ver
 androidx-media3-test-utils-robolectric = { module = "androidx.media3:media3-test-utils-robolectric", version.ref = "media3" }
 
 [plugins]
+overdub = { id = "at.quickme.overdub", version.ref = "overdub" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }

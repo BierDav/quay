@@ -60,7 +60,7 @@ dependencies {
     implementation(project(":core:youtube"))
     implementation(project(":ui:shared"))
     implementation(project(":ui:player"))
-    implementation(project(":ui:tv"))
+    if (!providers.gradleProperty("overdub.release").isPresent) implementation(project(":ui:tv"))
     implementation(libs.androidx.activity.compose)
     // The Cast device picker and controller dialogs (androidx.mediarouter) are AppCompat dialogs.
     implementation(libs.androidx.appcompat)
