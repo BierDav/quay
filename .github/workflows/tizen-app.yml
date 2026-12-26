@@ -91,6 +91,16 @@ jobs:
             client/app/tizen/rootfs-build.tar.gz
           compression-level: 0
 
+  # Schmäh translates only texts that main has uploaded.
+  texts:
+    name: Texts are main's
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, filter: "blob:none" }
+      - run: eng/check-texts.sh
+
   library:
     name: Library (${{ matrix.rid }})
     needs: tools

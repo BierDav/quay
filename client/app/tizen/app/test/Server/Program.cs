@@ -8,6 +8,7 @@ using Quay.FakeSync;
 
 // QuayTestServer <folder>: runs until its folder has a file "stop". In the folder it writes
 //   address.txt        its HTTPS address
+//   translations.txt   the local Schmäh server, with no published catalogue
 //   certificates/      the authority that signed its certificate
 //   polls.txt          how often an app has asked whether its code was approved
 //   pairing.txt        what the app sent when it last asked for a code
@@ -23,6 +24,9 @@ using Quay.FakeSync;
 var folder = Path.GetFullPath(args[0]);
 Directory.CreateDirectory(Path.Combine(folder, "certificates"));
 using var quay = new FakeQuay(Path.Combine(AppContext.BaseDirectory, "responses"), Path.Combine(folder, "requests.jsonl")) { OtherPolls = "pending" };
+// An unpublished catalogue gives a 404 without a connection error in the website test.
+using var translations = new FakeSchmaeh("test", "test", "unpublished");
+File.WriteAllText(Path.Combine(folder, "translations.txt"), translations.Url);
 using var sync = new FakeSync();
 quay.Sync = sync;
 using var sentry = new FakeSentry(0);

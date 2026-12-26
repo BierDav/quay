@@ -31,6 +31,9 @@ import quay.tizen.telemetry.ScreenRecording
 import quay.tizen.telemetry.TizenTelemetry
 import quay.tizen.telemetry.TvDevice
 import quay.tizen.webp
+import quay.ui.i18n.FileLanguageStore
+import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.TvTranslations
 import tvscene.SceneEnvironment
 import tvscene.SceneHost
 import tvscene.SceneKey
@@ -63,7 +66,15 @@ fun createQuayScene(env: SceneEnvironment, model: String?): TvScene {
             pages = { failed ->
                 QuayContent(scene) { remote ->
                     ReportFailure(failed)
-                    QuayTizenApp(remote, app.auth, app.uiStates, app.scope, onPages = { app.telemetry.screen.pagesShown(it) })
+                    QuayTizenApp(
+                        remote,
+                        app.auth,
+                        app.uiStates,
+                        app.scope,
+                        app.language,
+                        app.translations,
+                        onPages = { app.telemetry.screen.pagesShown(it) },
+                    )
                 }
             },
             sorry = { error, again ->
@@ -103,6 +114,8 @@ private class QuayApplication(env: SceneEnvironment, model: String?) {
     var host: SceneHost = env.host
     val auth: TizenAuth
     val uiStates: FileUiStateStorage
+    val language: LanguageSettings
+    val translations: TvTranslations
 
     /** Whether the app is in sight. A video that plays keeps it there; behind another app or the TV's menu the player pauses. */
     private val shown = MutableStateFlow(true)
@@ -125,6 +138,11 @@ private class QuayApplication(env: SceneEnvironment, model: String?) {
         val profiles = ActiveProfileHost(CoroutineScope(SupervisorJob() + Dispatchers.Default + failures))
         auth = TizenAuth(profiles, QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), env.deviceName.orEmpty())
         uiStates = FileUiStateStorage(data)
+        language = LanguageSettings(FileLanguageStore(data, scope))
+        val texts = Path.Combine(env.cacheDir ?: data, "translations")
+        // Only the tests name another server.
+        val server = Environment.GetEnvironmentVariable("QUAY_TRANSLATIONS_URL")
+        translations = if (server == null) TvTranslations(texts, scope) else TvTranslations(texts, scope, server)
         installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))
         scope.launch { profiles.syncWhileInUse(shown) { host.log(LOG_WARN, "quay: could not pause or resume the sync: ${describe(it)}") } }
         scope.launch { telemetry.follow(auth.state) }
