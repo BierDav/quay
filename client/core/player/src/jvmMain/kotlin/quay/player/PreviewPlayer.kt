@@ -11,8 +11,10 @@ import dev.nucleusframework.mediaplayer.VideoPlayerState
 import dev.nucleusframework.mediaplayer.rememberVideoPlayerState
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 private const val PREVIEW_CLIP_SECONDS = 25.0
 
@@ -22,14 +24,13 @@ internal fun rememberPreviewPlayer(
     streamUrl: String,
     startPositionSeconds: Double,
     muted: Boolean,
-    active: Boolean,
+    active: Flow<Boolean>,
     onFirstFrame: () -> Unit,
 ): VideoPlayerState = key(streamUrl, startPositionSeconds) {
     val player = rememberVideoPlayerState()
     val firstFrame by rememberUpdatedState(onFirstFrame)
-    val playing by rememberUpdatedState(active)
     LaunchedEffect(muted) { player.volume = if (muted) 0f else 1f }
-    LaunchedEffect(player) {
+    LaunchedEffect(player, active) {
         player.loop = true
         // Opening paused keeps an audible preview from playing the beginning of the film before the seek.
         player.openUri(streamUrl, InitialPlayerState.PAUSE)
@@ -38,12 +39,9 @@ internal fun rememberPreviewPlayer(
         val start = startPositionSeconds.takeIf { it > 0 && it < player.duration - 10.0 } ?: 0.0
         val startMs = (start * 1_000.0).toLong()
         if (startMs > 0) player.playback.seekToMillis(startMs)
-        if (playing) player.play()
-        player.loopPreview(startMs) { firstFrame() }
-    }
-    LaunchedEffect(active) {
-        if (player.hasMedia) {
-            if (active) player.play() else player.pause()
+        launch { player.loopPreview(startMs) { firstFrame() } }
+        active.collect { visible ->
+            if (visible) player.play() else player.pause()
         }
     }
     player
