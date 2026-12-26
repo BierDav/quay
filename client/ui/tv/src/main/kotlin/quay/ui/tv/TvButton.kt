@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -33,6 +32,9 @@ import androidx.tv.material3.ProvideTextStyle
 
 /** How much a focused button grows, as Compose for TV's buttons do. */
 private const val FOCUSED_BUTTON_SCALE = 1.1f
+
+/** How dark an outlined button is behind its label, which stays readable where a title's picture is bright. */
+private const val OUTLINED_BACKING = 0.75f
 
 /** How long a focused button or card takes to grow, and to shrink back once focus moves on. */
 private const val FOCUS_SCALE_MS = 150
@@ -69,7 +71,7 @@ internal fun TvButton(
     val colors = MaterialTheme.colorScheme
     val container = when {
         focused -> colors.onSurface
-        outlined -> Color.Transparent
+        outlined -> colors.background.copy(alpha = OUTLINED_BACKING)
         else -> colors.surfaceVariant.copy(alpha = 0.8f)
     }
     val outline = if (outlined && !focused) {

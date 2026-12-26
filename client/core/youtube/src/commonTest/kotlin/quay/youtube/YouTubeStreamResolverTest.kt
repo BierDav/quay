@@ -79,6 +79,20 @@ class YouTubeStreamResolverTest {
     }
 
     @Test
+    fun `a player that rejected HLS can request MP4 first`() = runTest {
+        val calls = Calls()
+        val resolver = resolver(calls) {
+            """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[
+                {"mimeType":"video/mp4","url":"https://video.test/18"}
+            ]}}"""
+        }
+        val stream = resolver.resolve("testTrailer", preferProgressive = true)
+        assertEquals(YouTubeStream("https://video.test/18", hls = false), stream)
+        assertEquals(listOf("IOS_PRODUCER visitor=null"), calls.players)
+        assertEquals(0, calls.visitorFetches)
+    }
+
+    @Test
     fun `reports videos no client can play`() = runTest {
         val calls = Calls()
         val resolver = resolver(calls) { """{"playabilityStatus":{"status":"UNPLAYABLE"}}""" }

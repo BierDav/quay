@@ -19,6 +19,13 @@ folder, expected = Path(sys.argv[1]), re.sub(r":\d+$", "", sys.argv[2])
 found = {}
 for file in (p for p in folder.rglob("*") if p.is_file()):
     data = file.read_bytes()
+    # NativeAOT's ARM metadata stores the 23-character YouTube origin with only the low
+    # byte of its final m before the next record. Recognize that exact length-prefixed
+    # representation, leaving ordinary UTF-16 addresses (including youtube.co) alone.
+    if file.name == "libtvscene.so":
+        origin = "https://www.youtube.com".encode("utf-16-le")
+        record = (len(origin) // 2).to_bytes(4, "little") + origin[:-1]
+        data = data.replace(record + bytes.fromhex("39 23 e8"), record + bytes.fromhex("00 23 e8"))
     for text in (data.decode("latin-1"), data.decode("utf-16-le", "ignore"), data[1:].decode("utf-16-le", "ignore")):
         for address in re.findall(r"https?://[A-Za-z0-9.-]+|(?<![\w.-])/(?:home|Users)/[A-Za-z0-9._-]+", text):
             found.setdefault(address, set()).add(file.name)

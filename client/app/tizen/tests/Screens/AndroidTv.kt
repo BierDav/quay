@@ -26,6 +26,7 @@ internal fun androidTv(pictures: String, server: FakeQuay, sync: FakeSync) {
             expect(true, tv.left, "left the app")
         }
     }
+    var deviceId = ""
     screen("Android TV: the code shows, and an approval signs in") {
         withTv(server.Url, data, pictures, android = true) { tv ->
             tv.waitForText("ABCD-EFGH")
@@ -36,10 +37,22 @@ internal fun androidTv(pictures: String, server: FakeQuay, sync: FakeSync) {
             server.AnswerNextPoll("approved")
             tv.waitFor("signed-in profile") { tv.auth.state.value is TizenAuthState.SignedIn }
             tv.waitForText("Explore")
+            tv.waitFor("one signed-in TV on Connect") { server.ConnectedDevices == 1 }
+            deviceId = checkNotNull(server.Last("connectSocket", "query", "id"))
+            check(deviceId.startsWith("tizen-"))
+            expect("tv", server.Last("connectSocket", "query", "kind"), "device kind")
+            expect("Wohnzimmer", server.Last("connectSocket", "query", "name"), "device name")
             tv.waitFor("focus on Explore") { "Explore" in tv.focused() }
         }
     }
-    withTv(server.Url, data, pictures, android = true) { tv -> androidPages(tv, sync, server) }
+    val previous = server.RequestCount("connectSocket")
+    withTv(server.Url, data, pictures, android = true) { tv ->
+        tv.waitFor("same TV after reopening") {
+            server.RequestCount("connectSocket") > previous && server.ConnectedDevices == 1
+        }
+        expect(deviceId, server.Last("connectSocket", "query", "id"), "persistent TV identity")
+        androidPages(tv, sync, server)
+    }
 }
 
 @Suppress("LongMethod")
@@ -52,6 +65,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.goTo("Add profile", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("Back to profiles")
+        tv.waitFor("previous profile disconnected") { server.ConnectedDevices == 0 }
         tv.picture("a3-second-profile")
         tv.back()
         tv.waitForText("Who’s watching?")
@@ -60,14 +74,19 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitForText("Back to profiles")
         server.AnswerNextPoll("approved-bob")
         tv.waitFor("second profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
+        tv.waitFor("new profile online") { server.ConnectedDevices == 1 }
         TestLibrary.Fill(sync, true)
         tv.waitForText("Low tide") // the first row; the others are below the screen's edge
         tv.waitFor("focus on Explore") { "Explore" in tv.focused() }
         tv.picture("a4-home")
     }
     page(tv, "Android TV: Home's rows, the hero's slides and the sidebar", null) {
+        tv.showPreviewSlide()
+        tv.checkPreview(muted = false)
+        tv.hideDuringPreview()
         tv.press(Key.DirectionRight)
         tv.waitForText("Serie")
+        tv.waitFor("preview released on the next slide") { !tv.player.isOpen }
         tv.press(Key.DirectionLeft)
         tv.press(Key.DirectionDown)
         tv.picture("a5-continue-watching")
@@ -83,10 +102,18 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         toTop(tv)
     }
     page(tv, "Android TV: a film's page, its reviews and the way back", null) {
+        tv.showPreviewSlide()
         tv.press(Key.Enter)
         tv.waitForText("A hacker learns the truth.")
         tv.waitFor("focus on Play") { "Play" in tv.focused() }
+        tv.waitFor("the film's ratings") { "83%" in tv.texts() && "16+" in tv.texts() }
         tv.picture("a8-film")
+        for (label in listOf("Trailer", "Watchlist", "Like", "Dislike", "Mark as watched")) {
+            tv.press(Key.DirectionRight)
+            tv.waitFor("focus on $label") { label in tv.focused() }
+        }
+        tv.picture("a8-actions")
+        tv.goTo("Play", listOf(Key.DirectionLeft))
         tv.goTo("Noel Winter", down)
         tv.picture("a9-reviews")
         tv.press(Key.Enter)
@@ -99,6 +126,38 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("focus on the card") { "Noel Winter" in tv.focused() }
         // Trailer is right above the card, and Play beside it.
         tv.goTo("Play", listOf(Key.DirectionUp, Key.DirectionLeft))
+    }
+    page(tv, "Android TV: an unfinished film becomes playable through Connect", null) {
+        val film = "01950000-0000-7000-8000-000000000101"
+        val ready = "01950000-0000-7000-8000-000000000201"
+        val live = "01950000-0000-7000-8000-000000000299"
+        sync.Remove("library", "videos", ready)
+        tv.waitForText("Not available yet")
+        fun processing(seconds: Int) {
+            val row = """{"id":"$live","titleId":"$film","state":"packaging","stage":"packaging","progress":0.5,"durationSeconds":7200,"playableSeconds":$seconds,"createdAt":"2026-12-22T09:00:00Z"}"""
+            server.SendConnectEvent("""{"event":"processing","data":[$row]}""")
+        }
+        processing(0)
+        tv.waitForText("Packaging")
+        val before = server.RequestCount("startPlayback")
+        tv.press(Key.Enter)
+        expect(before, server.RequestCount("startPlayback"), "no playable segments yet")
+        processing(120)
+        tv.waitFor("playable unfinished film") { "Play" in tv.focused() }
+        server.LiveVideo = live
+        try {
+            tv.press(Key.Enter)
+            tv.waitFor("playing unfinished film") { tv.player.playing }
+            expect("/v1/videos/$live/playback", server.LastPath("startPlayback"), "live video selected")
+            tv.media("XF86AudioStop")
+            tv.waitFor("closed unfinished film") { !tv.player.isOpen }
+        } finally {
+            server.LiveVideo = null
+            TestLibrary.Fill(sync, true)
+            server.SendConnectEvent("""{"event":"processing","data":[]}""")
+        }
+        tv.waitForNo("Packaging")
+        tv.waitFor("ready film restored") { "Play" in tv.focused() || "Resume" in tv.focused() }
     }
     page(tv, "Android TV: the player opens, docks and comes back", null) {
         val player = tv.player
@@ -115,8 +174,13 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitForText("A hacker learns the truth.")
         tv.waitFor("focus on the page's button") { "Play" in tv.focused() || "Resume" in tv.focused() }
         tv.picture("a12-docked")
+        val opened = player.opened
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
+        // Longer than the delay before Home would open its own video.
+        tv.frames(1_500 / FRAME_MS)
+        expect(opened, player.opened, "Home left the docked film alone")
+        check(player.playing && !player.cropped)
         tv.back()
         tv.waitFor("full screen") { tv.isHole(50, 50) && "Video" in tv.focused() }
         tv.media("XF86AudioStop")
@@ -134,15 +198,12 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         // Beside the first button, not below it: Down leads to the seasons.
         tv.goTo("Trailer", listOf(Key.DirectionRight))
         tv.picture("a13-trailer")
-        tv.opened.clear()
-        tv.press(Key.Enter)
-        expect(listOf("https://www.youtube.com/watch?v=test-trailer"), tv.opened, "opened in the TV's browser")
-        expect(true, "Trailer" in tv.focused(), "focus on Trailer after the browser")
+        tv.playTrailer(server)
         tv.press(Key.DirectionDown)
         tv.picture("a14-episodes")
         check("Trailer" !in tv.focused()) { "Down stays on ${tv.focused()}" }
         tv.press(Key.DirectionUp)
-        tv.waitFor("focus on the button above") { "S01E02" in tv.focused() }
+        tv.waitFor("focus on the last title button used") { "Trailer" in tv.focused() }
         tv.back()
         tv.waitFor("focus on the card") { "Harbour" in tv.focused() }
         tv.back()
@@ -194,6 +255,51 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("focus on Home") { "Explore" in tv.focused() }
         expect(false, tv.left, "left the app")
     }
+    page(tv, "Android TV: Connect reconnects and a phone operates the player", null) {
+        tv.showPreviewSlide()
+        val before = server.RequestCount("connectSocket")
+        server.CloseSockets()
+        tv.waitFor("Connect after server restart") {
+            server.RequestCount("connectSocket") > before && server.ConnectedDevices == 1
+        }
+        val device = server.Last("connectSocket", "query", "id")
+        val film = "01950000-0000-7000-8000-000000000101"
+        val video = "01950000-0000-7000-8000-000000000201"
+        val media = """{"title":"The Matrix","titleId":"$film","videoId":"$video"}"""
+        fun command(action: String, fields: String = "") {
+            server.SendConnectEvent("""{"event":"command","data":{"id":"test-$action","from":"phone","action":"$action"$fields}}""")
+        }
+        tv.waitFor("preview on Home") { tv.player.playing && tv.player.cropped }
+        command("play", ""","media":$media,"positionSeconds":12.5""")
+        tv.waitFor("phone replaced the preview") {
+            tv.player.playing && !tv.player.cropped && tv.player.positionMs in 12_500L..30_000L
+        }
+        tv.waitFor("reported playing video with duration") { server.ReportedPlayback(video, false) }
+        expect("/v1/connect/devices/$device/playback", server.LastPath("reportConnectPlayback"), "report device")
+        command("pause")
+        tv.waitFor("phone paused playback and received confirmation") {
+            !tv.player.playing && tv.player.isOpen && server.ReportedPlayback(video, true)
+        }
+        command("seek", ""","positionSeconds":90""")
+        tv.waitFor("phone sought to 90 seconds") { tv.player.positionMs == 90_000L }
+        command("resume")
+        tv.waitFor("phone resumed playback") { tv.player.playing }
+        command("stop")
+        tv.waitFor("phone stopped playback") { !tv.player.isOpen }
+        tv.waitFor("cleared playback report") { video !in server.Last("reportConnectPlayback", "body", "").orEmpty() }
+    }
+}
+
+/** Home can advance while focus is in the sidebar. Only Matrix has a preview in listHomeHero.json. */
+private fun Tv.showPreviewSlide() {
+    toTop(this)
+    // Both titles are composed during the crossfade. The shelf card is called "The Matrix".
+    waitFor("a settled featured title") {
+        val shown = texts()
+        ("Matrix" in shown) != ("Serie" in shown)
+    }
+    if ("Serie" in texts()) press(Key.DirectionLeft)
+    waitFor("the featured film") { "Matrix" in texts() && "Serie" !in texts() }
 }
 
 /** On Home, to the first picture's button. */

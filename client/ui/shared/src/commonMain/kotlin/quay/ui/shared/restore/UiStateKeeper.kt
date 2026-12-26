@@ -275,9 +275,13 @@ class PageMemory internal constructor(saved: SavedPage?) {
     var focus by mutableStateOf(saved?.focus)
 
     /** Where the last run left the page, until the page has scrolled back there or the user scrolled it. */
-    internal var pendingScroll: ScrollPosition? =
+    internal var pendingScroll by mutableStateOf(
         saved?.takeIf { it.scrollIndex > 0 || it.scrollOffset > 0 }
-            ?.let { ScrollPosition(it.scrollIndex, it.scrollOffset, it.scrollKey) }
+            ?.let { ScrollPosition(it.scrollIndex, it.scrollOffset, it.scrollKey) },
+    )
+
+    /** Whether the page is still on its way back to where the last run left it. */
+    val scrollingBack: Boolean get() = pendingScroll != null
 }
 
 private fun PageMemory?.toSaved(route: QuayRoute): SavedPage = SavedPage(
