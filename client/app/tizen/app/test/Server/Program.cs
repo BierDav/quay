@@ -14,6 +14,7 @@ using Quay.FakeSync;
 //   uploads.txt        what the app's sync uploaded
 //   refused.txt        how many uploads it refused
 //   streams.txt        how many sync streams are open
+//   devices.txt        how many Connect sockets have authenticated
 //   sentry.txt         what the app reported to the server's Sentry: a line each, after a line for what was wrong with one
 //   replays/           the pictures of the replays that the app sent there, and
 //   replays.txt        for each of them when it was taken, in ms since 1970, its replay and its file
@@ -44,7 +45,7 @@ File.WriteAllText(Path.Combine(folder, "certificates", "authority.pem"), authori
 quay.SyncAddress = WithTls(sync.Url);
 File.WriteAllText(Path.Combine(folder, "address.txt"), WithTls(quay.Url));
 
-int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1, reports = -1, written = 0;
+int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1, devices = -1, reports = -1, written = 0;
 var replays = Directory.CreateDirectory(Path.Combine(folder, "replays")).FullName;
 var answers = Path.Combine(folder, "answers.txt");
 while (!File.Exists(Path.Combine(folder, "stop")))
@@ -72,6 +73,7 @@ while (!File.Exists(Path.Combine(folder, "stop")))
     }
     if (refused != quay.RequestCount("refusedUpload")) Write("refused.txt", $"{refused = quay.RequestCount("refusedUpload")}");
     if (streams != sync.OpenStreams) Write("streams.txt", $"{streams = sync.OpenStreams}");
+    if (devices != quay.ConnectedDevices) Write("devices.txt", $"{devices = quay.ConnectedDevices}");
     if (reports != sentry.Requests)
     {
         reports = sentry.Requests;
