@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
@@ -32,6 +33,15 @@ interface PlayerExtras {
      * plays on in a small window of the player's own.
      */
     val videoOnly: Boolean get() = false
+
+    /** Native video sits below Compose and cannot be sampled for the controls' background blur. */
+    val nativeVideo: Boolean get() = false
+
+    /** Draws the host's video under the subtitles, with the shared surface available as a fallback. */
+    @Composable
+    fun VideoSurface(zoom: VideoZoom, modifier: Modifier = Modifier, fallback: @Composable () -> Unit) {
+        fallback()
+    }
 
     /** Whether the controls stay up for now, e.g. while one of the host's menus is open. */
     val pinsControls: Boolean get() = false

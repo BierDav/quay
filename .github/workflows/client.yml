@@ -1,6 +1,8 @@
 name: Client
 
 on:
+  schedule:
+    - cron: "17 1 * * *"
   push:
     branches: [main]
   pull_request:
@@ -36,7 +38,7 @@ jobs:
             tasks: ":ui:shared:jvmTest"
           - name: checks
             tasks: >-
-              check :app:android:assembleDebug :app:desktop:compileKotlin
+              check ${{ github.event_name != 'push' && ':app:android:assembleDebug' || '' }} :app:desktop:compileKotlin
               -x :ui:shared:jvmTest -x spotlessCheck -x detekt
           - name: lint
             tasks: "spotlessCheck detekt"
@@ -87,7 +89,7 @@ jobs:
           ./gradlew :core:ui:uploadSchmaehCatalog
 
       - name: Upload Android test APK
-        if: matrix.name == 'checks'
+        if: matrix.name == 'checks' && github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: quay-android-debug
@@ -112,7 +114,7 @@ jobs:
   # A signed release APK with the server baked in, published next to the DMG so Obtainium can install and update it.
   # Packaging does not wait for the checks; only publishing does.
   android-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     env:
       QUAY_VERSION: 0.1.${{ github.run_number }}
@@ -136,20 +138,25 @@ jobs:
         run: |
           export QUAY_ANDROID_KEYSTORE="$RUNNER_TEMP/quay-release.jks"
           base64 -d <<< "$QUAY_ANDROID_KEYSTORE_BASE64" > "$QUAY_ANDROID_KEYSTORE"
-          ./gradlew :app:android:assembleRelease -Pquay.version="$QUAY_VERSION" -PquayServerUrl=https://quay.quickme.at
+          ./gradlew :app:android:assembleRelease :ui:shared:overdubReleaseAndroid \
+            -Poverdub.release="$QUAY_VERSION" -Pquay.version="$QUAY_VERSION" -PquayServerUrl=https://quay.quickme.at
+          tar -C "ui/shared/build/overdub/releases/$QUAY_VERSION" -czf "$RUNNER_TEMP/overdub-android.tgz" \
+            android.manifest android.libraries
           mv app/android/build/outputs/apk/release/android-release.apk "$RUNNER_TEMP/quay-$QUAY_VERSION-android.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: quay-android-release
-          path: ${{ runner.temp }}/quay-${{ env.QUAY_VERSION }}-android.apk
+          path: |
+            ${{ runner.temp }}/quay-${{ env.QUAY_VERSION }}-android.apk
+            ${{ runner.temp }}/overdub-android.tgz
           if-no-files-found: error
           retention-days: 7
           # A rerun builds again and replaces the artifact from the attempt before.
           overwrite: true
 
   package-macos:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'schedule'
     runs-on: macos-15
     env:
       QUAY_VERSION: 0.1.${{ github.run_number }}
@@ -167,12 +174,19 @@ jobs:
 
       - name: Package macOS arm64 DMG
         working-directory: client
-        run: ./gradlew :app:desktop:packageDmg -Pquay.version="$QUAY_VERSION"
+        run: |
+          ./gradlew :app:desktop:packageDmg :ui:shared:overdubReleaseJvm \
+            -Poverdub.release="$QUAY_VERSION" -Pquay.version="$QUAY_VERSION"
+          tar -C "ui/shared/build/overdub/releases/$QUAY_VERSION" -czf "$RUNNER_TEMP/overdub-jvm.tgz" \
+            jvm.manifest jvm.libraries
+          mv app/desktop/build/compose/binaries/main/dmg/quay-"$QUAY_VERSION"-mac-arm64.dmg "$RUNNER_TEMP/"
 
       - uses: actions/upload-artifact@v4
         with:
           name: quay-macos-release
-          path: client/app/desktop/build/compose/binaries/main/dmg/quay-${{ env.QUAY_VERSION }}-mac-arm64.dmg
+          path: |
+            ${{ runner.temp }}/quay-${{ env.QUAY_VERSION }}-mac-arm64.dmg
+            ${{ runner.temp }}/overdub-jvm.tgz
           if-no-files-found: error
           retention-days: 7
           # A rerun builds again and replaces the artifact from the attempt before.
@@ -181,7 +195,7 @@ jobs:
   # The DMG and the APK build alongside the checks; this publishes both once they are ready and every check passed.
   release:
     needs: [verify, package-macos, android-release]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -204,8 +218,8 @@ jobs:
           tag="v$QUAY_VERSION"
           dmg="release/quay-$QUAY_VERSION-mac-arm64.dmg"
           apk="release/quay-$QUAY_VERSION-android.apk"
-          test -f "$dmg"
-          test -f "$apk"
+          assets=("$dmg" "$apk" release/overdub-android.tgz release/overdub-jvm.tgz)
+          for asset in "${assets[@]}"; do test -s "$asset"; done
           # A rerun may already have the tag. A regular push refuses to move it to a different commit.
           git push origin "$GITHUB_SHA:refs/tags/$tag"
           if ! release=$(gh release view "$tag" --json databaseId,isDraft,assets); then
@@ -213,13 +227,118 @@ jobs:
             release=$(gh release view "$tag" --json databaseId,isDraft,assets)
           fi
           if [[ $(jq -r .isDraft <<< "$release") == true ]]; then
-            gh release upload "$tag" "$dmg" "$apk" --clobber
+            gh release upload "$tag" "${assets[@]}" --clobber
             id=$(jq -er .databaseId <<< "$release")
             # Let GitHub rank versions if main builds finish out of order.
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
               -F draft=false -f make_latest=legacy --jq .html_url
           else
-            for asset in "$dmg" "$apk"; do
+            for asset in "${assets[@]}"; do
               jq -e --arg name "${asset##*/}" '.assets | any(.name == $name and .state == "uploaded")' <<< "$release"
             done
           fi
+
+  ota:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    concurrency:
+      group: publish-overdub
+      queue: max
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Get the manifests of the latest nightly
+        id: nightly
+        working-directory: client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(gh release view --json tagName,assets)
+          if ! jq -e 'any(.assets[]; .name == "overdub-android.tgz")' <<< "$release"; then
+            echo "::notice::No Overdub host yet. Updates start with the first nightly."
+            exit 0
+          fi
+          tag=$(jq -er .tagName <<< "$release")
+          version=${tag#v}
+          # This push may already be included in a newer nightly.
+          [[ "$version" =~ ^0\.1\.([0-9]+)$ ]]
+          if (( GITHUB_RUN_NUMBER <= BASH_REMATCH[1] )); then exit 0; fi
+          dir="ui/shared/build/overdub/releases/$version"
+          mkdir -p "$dir"
+          for target in android jvm; do
+            gh release download "$tag" -p "overdub-$target.tgz" -O - | tar -xz -C "$dir"
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build cumulative updates for the APK and DMG
+        if: steps.nightly.outputs.version
+        working-directory: client
+        env:
+          VERSION: ${{ steps.nightly.outputs.version }}
+        run: |
+          ./gradlew :ui:shared:overdubUpdateAndroid :ui:shared:overdubUpdateJvm \
+            -Poverdub.release="$VERSION" -Poverdub.mode=patch -Poverdub.refused=ok --max-workers=1
+          for target in android jvm; do
+            dir="ui/shared/build/overdub/patch/$target"
+            if [[ -f "$dir/refused.txt" ]]; then
+              echo "::warning::$target needs the next nightly"
+              cat "$dir/refused.txt" >> "$GITHUB_STEP_SUMMARY"
+              rm -f "$dir/update.ovd"
+            else
+              test -s "$dir/update.ovd"
+            fi
+          done
+
+      - name: Install the matching Overdub CLI
+        if: steps.nightly.outputs.version
+        run: |
+          version=$(awk -F '"' '/^overdub = "/ {print $2}' client/gradle/libs.versions.toml)
+          cd "$RUNNER_TEMP"
+          curl -fsSL "https://github.com/BierDav/overdub/releases/download/v$version/overdub-cli-$version.zip" -o cli.zip
+          echo "0d26d4259b938d9b251939c5c021829ca29b760cd6f5bfce3aa7792e08d7397e  cli.zip" | sha256sum -c -
+          unzip -q cli.zip
+          echo "$RUNNER_TEMP/overdub-cli-$version/bin" >> "$GITHUB_PATH"
+
+      - name: Sign and publish updates for the next app start
+        if: steps.nightly.outputs.version
+        env:
+          SIGNING_KEY: ${{ secrets.QUAY_OVERDUB_KEY }}
+          VERSION: ${{ steps.nightly.outputs.version }}
+        run: |
+          site="$RUNNER_TEMP/site"
+          if git ls-remote --exit-code origin refs/heads/overdub; then
+            git fetch --depth=1 origin refs/heads/overdub
+            git worktree add --detach "$site" FETCH_HEAD
+          else
+            git worktree add --orphan -b overdub "$site"
+          fi
+          # Checks can finish out of order, even across a nightly. Compare only updates for the same host.
+          updates=()
+          for target in android jvm; do
+            patch="client/ui/shared/build/overdub/patch/$target/update.ovd"
+            [[ -f "$patch" ]] || continue
+            manifest="client/ui/shared/build/overdub/releases/$VERSION/$target.manifest"
+            read -r marker build < "$manifest"
+            [[ "$marker" == H && "$build" =~ ^[0-9a-f]+$ ]]
+            last="$site/$target-$build.run"
+            if [[ -f "$last" ]] && (( GITHUB_RUN_NUMBER <= $(cat "$last") )); then continue; fi
+            echo "$GITHUB_RUN_NUMBER" > "$last"
+            updates+=("$patch")
+          done
+          if (( ${#updates[@]} == 0 )); then exit 0; fi
+          key="$RUNNER_TEMP/overdub.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "${SIGNING_KEY:?}" > "$key")
+          overdub publish "${updates[@]}" --key "$key" --to "$site"
+          git -C "$site" add .
+          git -C "$site" -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update Quay from $GITHUB_SHA"
+          git -C "$site" push origin HEAD:refs/heads/overdub

@@ -21,7 +21,8 @@ features under active build.
 | [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/Room & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
 | [docs/telemetry.md](docs/telemetry.md) | bugs, playback metrics and session replays in Sentry |
-| [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app, no longer maintained: building, installing, TV mode |
+| [docs/tizen-dotnet.md](docs/tizen-dotnet.md) | native Samsung TV app, builds, remote controls and playback |
+| [docs/samsung-tv.md](docs/samsung-tv.md) | legacy Samsung TV web launcher and browser TV mode |
 | [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |
 | [sync/sync-config.yaml](sync/sync-config.yaml) | PowerSync edition 3 sync streams |
 | [sync/local-tables.yaml](sync/local-tables.yaml) | the synced columns the apps read, as Room tables |
@@ -32,7 +33,7 @@ features under active build.
 api/       Generated OpenAPI 3.1 contract (code-first from Go Huma handlers)
 sync/      PowerSync edition 3 sync streams (sync-config.yaml)
 server/    Go server & worker (`quay server | worker | migrate | openapi`), sqlc, schemagen
-client/    Kotlin Multiplatform + Compose Multiplatform (Android phone, Android TV, macOS Nucleus, browser Wasm)
+client/    Kotlin Multiplatform + Compose Multiplatform (Android phone, Android TV, Samsung TV, macOS Nucleus, browser Wasm)
 tizen/     Samsung TV (Tizen) launcher packaged as Quay.wgt; opens the hosted web app in TV mode (no longer maintained)
 docs/      Architecture, data layer, and metadata specifications
 ```
@@ -46,6 +47,23 @@ make check           # Drift checks, golangci-lint, squawk, Spotless, Detekt, Go
 
 See [docs/data-layer.md](docs/data-layer.md) for the entity, sync, offline
 write, and testing conventions enforced across `server/` and `client/`.
+
+### Native updates
+
+The Client workflow publishes a full Android APK and macOS DMG each night
+at 01:17 UTC. Keep both Overdub archives with the release. They identify
+the builds that can receive updates.
+
+After checks pass on a push to `main`, the workflow builds cumulative
+updates for the latest nightly, signs them with the repository's
+`QUAY_OVERDUB_KEY` secret and publishes them on the `overdub` branch.
+Quay downloads a matching update on startup and applies it on the next
+start. The first nightly with Overdub must be installed before this works.
+
+Updates cover the shared screens and Android TV screens. Changes outside
+those modules, including platform code and dependencies, ship in the next
+nightly. The workflow reports any changes Overdub refuses in the run summary.
+Development builds and the web app run without Overdub.
 
 ### Testing without a device
 
