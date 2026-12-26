@@ -164,6 +164,17 @@ class PageScrollTest {
     }
 
     @Test
+    fun aCardIsFoundInItsRow() {
+        val rows = PageItemKeys()
+        rows.keys = listOf("top", null, "library", "library-films").map(::scrollKeyOf)
+
+        assertEquals(2, rows.rowOf("library:7"))
+        assertEquals(3, rows.rowOf("library-films:7"))
+        assertEquals(0, rows.rowOf("top"))
+        assertNull(rows.rowOf("watchlist:7"))
+    }
+
+    @Test
     fun aPageRemembersTheKeyOfItsFirstRow() = runDesktopComposeUiTest(300, 300) {
         val memory = PageMemory(null)
         rows = List(40) { "shelf-$it" }

@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import kotlinx.coroutines.flow.takeWhile
 import quay.ui.shared.ArtworkImage
+import quay.ui.shared.restore.LocalPageMemory
+import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.PageMemory
+import quay.ui.shared.restore.pageItems
 import quay.ui.shared.tv.tvShowWhole
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
@@ -159,6 +166,61 @@ internal fun ScrollToRestoredFocus(
         // Laid out first, so what the row shows is known.
         withFrameNanos {}
         if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
+    }
+}
+
+/**
+ * A page of rows, which [rows] notes the keys of for [state] ([quay.ui.shared.restore.rememberPageListState]). It
+ * scrolls to the row with the item that [focus] waits for: a page the user comes back to starts at the row number it
+ * was left at, and rows that load only now move the others down. The row with the item is then off screen, where it
+ * isn't composed and can't take focus.
+ */
+@Composable
+internal fun TvRowPage(
+    focus: TvFocusMemory,
+    rows: PageItemKeys,
+    state: LazyListState,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    ScrollToRestoredRow(focus, rows, state) { focused }
+    LazyColumn(
+        state = state,
+        modifier = modifier.fillMaxSize().onFocusChanged { focused = it.hasFocus },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = TvSafeVertical),
+    ) {
+        pageItems(rows, content)
+    }
+}
+
+/**
+ * Scrolls [state] to the row with the item that [memory] waits to focus, unless it shows already, and again whenever
+ * [rows] change. After a restart the page's own memory scrolls it back first. Once something on the page has focus
+ * ([focused]), it stays where the user is.
+ */
+@Composable
+private fun ScrollToRestoredRow(
+    memory: TvFocusMemory,
+    rows: PageItemKeys,
+    state: LazyListState,
+    focused: () -> Boolean,
+) {
+    val restore = memory.restoreKey
+    val page = LocalPageMemory.current
+    val pageFocused by rememberUpdatedState(focused)
+    LaunchedEffect(state, rows, page, restore) {
+        if (restore == null) return@LaunchedEffect
+        snapshotFlow { pageFocused() to rows.rowOf(restore).takeUnless { page?.scrollingBack == true } }
+            .takeWhile { (moved, _) -> !moved }
+            .collect { (_, index) ->
+                // Laid out first, so what the page shows is known.
+                withFrameNanos {}
+                if (index != null && state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                    state.scrollToItem(index)
+                }
+            }
     }
 }
 
