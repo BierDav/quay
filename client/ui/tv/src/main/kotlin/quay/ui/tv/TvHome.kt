@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -41,6 +42,7 @@ import quay.ui.shared.screens.HomeFeedState
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.dislikedTitles
 import quay.ui.shared.screens.feedPageKey
+import quay.ui.shared.screens.feedRowKey
 import quay.ui.shared.screens.importCatalogItem
 import quay.ui.shared.screens.rememberContinueWatching
 import quay.ui.shared.screens.rememberHomeFeedState
@@ -249,9 +251,8 @@ private fun LazyListScope.librarySection(
 }
 
 private fun LazyListScope.feedRows(feed: HomeFeedState, focus: TvFocusMemory, callbacks: HomeCallbacks) {
-    items(feed.rows.size, key = { "feed:${feed.rows[it].source}|${feed.rows[it].title}" }) { index ->
-        val row = feed.rows[index]
-        val rowKey = "feed:${row.source}|${row.title}"
+    items(feed.rows, key = ::feedRowKey) { row ->
+        val rowKey = feedRowKey(row)
         TvShelf(
             title = row.title,
             restoreFocus = false,

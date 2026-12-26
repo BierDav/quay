@@ -44,6 +44,7 @@ import quay.ui.shared.ArtworkImage
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.LocalTvMode
 
 internal const val LOCAL_LIBRARY_SOURCE = "local:library"
 internal const val LOCAL_WATCHLIST_SOURCE = "local:watchlist"
@@ -108,13 +109,17 @@ internal fun CategoryRowHeader(
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
 ) {
-    val rowModifier = if (onSeeAll != null) {
-        modifier.fillMaxWidth().clickable(onClick = onSeeAll)
-    } else {
-        modifier.fillMaxWidth()
+    val inset = gutters(horizontalPadding)
+    val rowModifier = when {
+        onSeeAll == null -> modifier.fillMaxWidth().padding(inset)
+
+        // Down from a screen-wide focus target picks a card in the middle of the shelf, skipping the first ones.
+        LocalTvMode.current -> modifier.padding(inset).clickable(onClick = onSeeAll)
+
+        else -> modifier.fillMaxWidth().clickable(onClick = onSeeAll).padding(inset)
     }
     Row(
-        modifier = rowModifier.padding(gutters(horizontalPadding)).padding(vertical = 2.dp),
+        modifier = rowModifier.padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
