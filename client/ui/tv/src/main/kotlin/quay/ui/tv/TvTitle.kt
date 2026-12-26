@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -84,6 +83,7 @@ import quay.ui.shared.screens.watchedButton
 import quay.ui.shared.screens.watchlistButton
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.TvLazyRow
 import quay.ui.shared.tv.tvShowWhole
 
 internal const val TITLE_INITIAL_FOCUS = "title-play"
@@ -422,7 +422,7 @@ internal fun TvSeasonEpisodes(
                 withFrameNanos {}
                 if (seasonState.layoutInfo.visibleItemsInfo.none { it.index == index }) seasonState.scrollToItem(index)
             }
-            LazyRow(
+            TvLazyRow(
                 state = seasonState,
                 modifier = Modifier.fillMaxWidth().focusRestorer(openSeason),
                 contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 8.dp),
