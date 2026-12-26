@@ -123,7 +123,7 @@ internal fun TvAccountScreen(
             onAdd = session.profiles.actions::add,
             onSettings = { show(true) },
             open = shared.open,
-            initialFocusModifier = Modifier.restorableFocus(focus, TV_CONTENT_FOCUS, track = false),
+            focus = focus,
         )
     }
 }
@@ -149,7 +149,7 @@ internal fun TvProfileGate(profiles: DeviceProfiles, error: String?) {
             onPick = profiles.actions::pick,
             onAdd = profiles.actions::add,
             onSettings = { show(true) },
-            initialFocusModifier = Modifier.restorableFocus(focus, TV_CONTENT_FOCUS, track = false),
+            focus = focus,
         )
     }
 }

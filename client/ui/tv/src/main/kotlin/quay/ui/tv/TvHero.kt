@@ -62,7 +62,7 @@ private const val PREVIEW_SETTLE_DELAY_MS = 1_200L
 
 /**
  * Featured titles that page with D-pad left and right; Explore opens the visible one. Explore is the hero's only
- * button, so left and right always turn the slides, wrapping at either end. A slide with a preview plays it, with its
+ * button. Left on the first slide leaves for the sidebar. A slide with a preview plays it, with its
  * sound, while the app is in front and the hero shows on screen; the slides move on by themselves only while it shows.
  * Only the remote moves focus into it. Compose for TV's Carousel takes focus itself
  * while any accessibility service runs, each time it comes back on screen or moves on, which jumped Home to the top.
@@ -102,7 +102,16 @@ internal fun TvHeroCarousel(
                 focused = it.hasFocus
                 if (it.hasFocus) onFocus()
             }
-            .heroPaging(pages = items.size > 1) { by -> index = (active + by).mod(items.size) },
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                val current = index.coerceIn(items.indices)
+                when (event.key) {
+                    Key.DirectionRight -> index = (current + 1).coerceAtMost(items.lastIndex)
+                    Key.DirectionLeft -> if (current > 0) index = current - 1 else return@onKeyEvent false
+                    else -> return@onKeyEvent false
+                }
+                true
+            },
     ) {
         Crossfade(item, Modifier.fillMaxSize(), label = "hero-backdrop") { shown ->
             TvBackdrop(tmdbArtworkUrl(shown.backdrop, "w1280"), Modifier.fillMaxSize()) {
@@ -139,16 +148,6 @@ internal fun TvHeroCarousel(
                 .align(Alignment.BottomEnd)
                 .padding(end = TvSafeHorizontal, bottom = 20.dp),
         )
-    }
-}
-
-/** Left and right on the hero turn its slides, [page] by one either way, when it has more than one. */
-private fun Modifier.heroPaging(pages: Boolean, page: (Int) -> Unit): Modifier = onKeyEvent { event ->
-    if (!pages || event.type != KeyEventType.KeyDown) return@onKeyEvent false
-    when (event.key) {
-        Key.DirectionRight -> true.also { page(1) }
-        Key.DirectionLeft -> true.also { page(-1) }
-        else -> false
     }
 }
 

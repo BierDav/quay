@@ -124,6 +124,26 @@ class TvFocusTest {
     }
 
     @Test
+    fun `the Home shelf moves under the focus ring even when all its cards fit`() = tvTest(TvInsets) {
+        press(Key.DirectionDown) { it == "Top 10 series today" }
+        go(Key.DirectionDown)
+        fun left() = onAllNodes(isFocused()).fetchSemanticsNodes().single().positionInRoot.x
+        capture("tv-shelf-first")
+        val margin = left()
+        assertTrue("Catalog Show" in focusedLabel(), focusedLabel())
+        go(Key.DirectionRight)
+        assertTrue("Harbour Line" in focusedLabel(), focusedLabel())
+        assertEquals(margin, left())
+        capture("tv-shelf-second")
+        go(Key.DirectionRight)
+        assertTrue("Test Show recommendation" in focusedLabel(), focusedLabel())
+        assertEquals(margin, left())
+        go(Key.DirectionLeft)
+        assertTrue("Harbour Line" in focusedLabel(), focusedLabel())
+        assertEquals(margin, left())
+    }
+
+    @Test
     fun `Right leads from the rail into the other pages, also while the player plays docked`() = tvTest(TvInsets) {
         for (docked in listOf(false, true)) {
             if (docked) {
