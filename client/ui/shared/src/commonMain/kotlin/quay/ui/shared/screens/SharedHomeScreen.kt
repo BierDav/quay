@@ -100,8 +100,18 @@ data class HomeFeedState(
     val loadNextPage: () -> Unit,
 )
 
-/** List item key of the footer that loads feed [page] when it becomes visible. */
+/** The same row key for the D-pad's focus memory and for paging on every screen. */
+fun feedRowKey(row: HomeRowDTO) = "feed:${row.source}|${row.title}"
+
+/** List item key of the loading or retry footer for [page]. */
 fun feedPageKey(page: Long) = "feed-page-$page"
+
+/** An empty page can still have a successor, even when there is no shelf to focus yet. */
+private suspend fun LazyListState.awaitLastRow(lastRow: String?, page: Long) {
+    if (page == 0L || lastRow == null) return
+    val footer = feedPageKey(page)
+    snapshotFlow { layoutInfo.visibleItemsInfo.any { it.key == lastRow || it.key == footer } }.first { it }
+}
 
 /** Home feed pages loaded so far, kept across navigation and configuration changes. */
 class HomePages : ViewModel() {
@@ -113,7 +123,7 @@ class HomePages : ViewModel() {
 
 /**
  * Loads the Home hero and feed rows. Without a hero from the server, some of [newest] are featured.
- * The next page loads once the list item keyed [feedPageKey] for it is visible in [listState].
+ * Load ahead as the last row comes into view. The D-pad cannot move focus to a loading footer.
  */
 @Composable
 fun rememberHomeFeedState(
@@ -165,19 +175,17 @@ fun rememberHomeFeedState(
         }
     }
 
-    LaunchedEffect(listState, platform, langTag, nextPage, failed) {
+    val effectiveRows = remember(rows, disliked) { filterHomeRows(rows, disliked.catalogIds) }
+    val lastRow = effectiveRows.lastOrNull()?.let(::feedRowKey)
+    LaunchedEffect(listState, platform, langTag, nextPage, failed, lastRow) {
         if (failed || nextPage == NO_NEXT_PAGE) return@LaunchedEffect
-        if (nextPage != 0L) {
-            val key = feedPageKey(nextPage)
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
-        }
+        listState.awaitLastRow(lastRow, nextPage)
         loadNextPage()
     }
 
     val effectiveHeroes = remember(heroes, newest, language, disliked) {
         visibleHomeHeroes(heroes, newest, language, disliked)
     }
-    val effectiveRows = remember(rows, disliked) { filterHomeRows(rows, disliked.catalogIds) }
 
     return HomeFeedState(
         heroes = effectiveHeroes,
@@ -517,7 +525,7 @@ private fun HomeScreenBody(
                     }
                 }
 
-                items(feed.rows, key = { row -> "${row.source}|${row.title}" }) { row ->
+                items(feed.rows, key = ::feedRowKey) { row ->
                     HomeFeedRow(
                         row = row,
                         posterWidth = posterWidth,

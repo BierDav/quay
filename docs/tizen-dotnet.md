@@ -13,11 +13,11 @@ The tests of sync and playback use a fake service and player ([next steps](#next
 - `client/app/tizen/tests/Screens/` draws the pages into pictures and operates them with the remote's keys
   ([how to run it](#running-the-screens)).
 - Every library Quay needs has a CLR port in the BierDav forks. `.github/workflows/tizen-dotnet.yml` compiles Quay against them.
-- The Gradle build and the other apps are unchanged.
+- The TV build uses Gradle to generate shared sources and DotKt to compile them for .NET.
 
 This route runs the shared Compose UI natively on the TV. Kotlin is compiled to .NET IL by DotKt (0.9.42-bierdav.6), Compose
-renders through skiko (Skia) into a GL surface, and video plays through Tizen's own player. The Samsung app that exists
-today, the browser app in a Tizen launcher, is no longer maintained ([samsung-tv.md](samsung-tv.md)).
+renders through skiko (Skia) into a GL surface, and video plays through Tizen's own player. The earlier web launcher
+is no longer maintained ([samsung-tv.md](samsung-tv.md)).
 
 ## Architecture
 
@@ -66,7 +66,7 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
 - **Root what is only reached through reflection.** DotKt calls some generic helpers through `MakeGenericMethod`, which
   the compiler cannot see. Without rooting, the first `runBlocking` of the data-layer tests hangs. `clrLib/tests/Aot`
   roots whole assemblies, which makes the test program 17 MB instead of 7 MB. `samples/kotlin-hello/AotRoots`
-  (dotktx.compose.tizen, branch `clr/aot`) lists the helpers and the members of collection interfaces in an rd.xml. Without it,
+  (from the same revision of dotktx.compose.tizen as the TV host) lists the helpers and the members of collection interfaces in an rd.xml. Without it,
   opening a profile's database fails with "Missing projected member Contains", and `sortedBy`, `last { … }`, `removeAll { … }` and
   many more throw too, all only in the native program.
   - `eng/AotRoots.targets` runs the tool for the TV's library and all three native test programs. It names Quay's own assemblies and
@@ -761,7 +761,7 @@ dotnet artifacts/api/ApiTests.dll && eng/check-contract.py artifacts/api/request
 
 After `fetch-ports.py` finds newer packages, build once with `--force`: NuGet otherwise keeps the versions it had.
 
-`.github/workflows/tizen-dotnet.yml` (push to `t3/tizen-dotnet`, `workflow_dispatch`) does the same on Linux and macOS,
+`.github/workflows/tizen-dotnet.yml` (push to `main` or `t3/tizen-dotnet`, `workflow_dispatch`) does the same on Linux and macOS,
 and all test programs must pass. Another job compiles Quay with `QuayModules=data`, `core` and `all`. The pages' pictures are in the
 files of each run.
 
@@ -774,7 +774,7 @@ files of each run.
    rules that Samsung doesn't publish. So it may do the same. It says nothing of requests that time out, only that it buffers. After 15
    seconds without progress Quay opens the stream anew, which doesn't make it choose the smaller one. If it happens on a TV, the host
    can hold the player to 720p with TizenFX's `Player.AdaptiveVariants.SetMaxLimit(bandwidth, width, height)`.
-2. **Quay Connect,** so that a phone can operate the TV.
+2. **On the TV**, check that a Home preview stops when a phone starts a film through Connect. Check playback while an upload is still in progress.
 3. **Reports to Sentry** ([telemetry.md](telemetry.md#samsung-tv-app)): one from the same code on a Mac arrived in a real Sentry, without
    the secrets and the name in it. Still to try is one from a TV: its own library has only met a fake Sentry, under QEMU. Missing are crashes
    outside .NET and null dereferences on a TV, which end the app before any of its code runs.

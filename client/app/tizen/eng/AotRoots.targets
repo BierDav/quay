@@ -10,7 +10,7 @@
   -->
   <PropertyGroup>
     <_AotRoots>$(BaseIntermediateOutputPath)roots.rd.xml</_AotRoots>
-    <_AotRootsTool>$(MSBuildThisFileDirectory)../artifacts/aot-roots/samples/kotlin-hello/AotRoots</_AotRootsTool>
+    <_AotRootsTool>$(MSBuildThisFileDirectory)../artifacts/tizen-host/samples/kotlin-hello/AotRoots</_AotRootsTool>
   </PropertyGroup>
   <ItemGroup>
     <!-- kotlinx.serialization's functions without a serializer look it up by type at run time, and PowerSync's SDK uses them for its

@@ -1,7 +1,6 @@
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.gestures.FlingBehavior
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
 import androidx.compose.foundation.gestures.snapping.SnapPosition
@@ -36,8 +35,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.ui.shared.tv.LocalTvFocusMemory
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvLazyRow
 import quay.ui.shared.tv.tvRememberFocus
-import quay.ui.shared.tv.tvSnapScroll
 
 /**
  * A horizontal shelf of cards that, flung by a finger or a touchpad, comes to rest with a card at its start: right at
@@ -57,14 +56,19 @@ internal fun ShelfRow(
     remembersCard: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
+    if (LocalTvMode.current) {
+        val shelf = modifier
+            .then(if (newestFirst) Modifier.tvStaysAtStart(state) else Modifier)
+            .then(if (remembersCard) Modifier.focusRestorer() else Modifier)
+        TvLazyRow(state, contentPadding, horizontalArrangement, shelf, content)
+        return
+    }
     val density = LocalDensity.current
     val layout = remember(state, density) { ShelfSnapLayout(state, with(density) { MinFlingVelocity.toPx() }) }
     val snap = rememberSnapFlingBehavior(layout)
     val fling = remember(snap, layout) { ShelfFling(snap, layout) }
     LazyRow(
-        modifier = modifier.tvSnapScroll(state, Orientation.Horizontal, contentPadding).shelfInput(state, fling)
-            .then(if (newestFirst) Modifier.tvStaysAtStart(state) else Modifier)
-            .then(if (remembersCard && LocalTvMode.current) Modifier.focusRestorer() else Modifier),
+        modifier = modifier.shelfInput(state, fling),
         state = state,
         contentPadding = contentPadding,
         horizontalArrangement = horizontalArrangement,
