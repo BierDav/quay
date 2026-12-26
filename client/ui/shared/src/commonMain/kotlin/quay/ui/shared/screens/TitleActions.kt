@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.PutTitlePreferenceInputBody
+import quay.data.db.TitlePreferenceEntity
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
@@ -61,11 +62,9 @@ internal sealed interface TitleRef {
 
 /** The profile's watchlist, watched and rating state for one title. */
 @Immutable
-internal data class TitlePreference(
-    val watchlisted: Boolean = false,
-    val watched: Boolean = false,
-    val rating: Int? = null,
-)
+data class TitlePreference(val watchlisted: Boolean = false, val watched: Boolean = false, val rating: Int? = null)
+
+internal fun TitlePreferenceEntity.preference() = TitlePreference(watchlisted, watched, rating?.toInt())
 
 /**
  * What a card's secondary actions do. Reads are backed by snapshot state, so a card's menu follows the profile's
@@ -115,7 +114,7 @@ internal fun ProvideTitleActions(
     val preferences = remember(store, writer) {
         store.session.database.watch { preferences().ofProfile(store.profileId) }
             .map { rows ->
-                rows.associate { it.titleId.value to TitlePreference(it.watchlisted, it.watched, it.rating?.toInt()) }
+                rows.associate { it.titleId.value to it.preference() }
             }
             .onEach(writer::reconcile)
     }.collectAsStateWithLifecycle(initialValue = null)
@@ -257,30 +256,20 @@ internal class TitlePreferenceWriter(
 internal suspend fun saveTitlePreference(
     platform: QuayPlatformBridge,
     titleId: String,
-    watchlisted: Boolean,
-    watched: Boolean,
-    rating: Int?,
+    preference: TitlePreference,
 ): TitlePreference? = runCatching {
     platform.withApi { api ->
         val response = api.progress.putTitlePreference(
             titleId,
-            PutTitlePreferenceInputBody(watched = watched, watchlisted = watchlisted, rating = rating),
+            PutTitlePreferenceInputBody(
+                watched = preference.watched,
+                watchlisted = preference.watchlisted,
+                rating = preference.rating,
+            ),
         )
         if (response.success) response.body() else null
     }
 }.getOrNull()?.let { TitlePreference(it.watchlisted, it.watched, it.rating?.toInt()) }
-
-internal suspend fun saveTitlePreference(
-    platform: QuayPlatformBridge,
-    titleId: String,
-    preference: TitlePreference,
-): TitlePreference? = saveTitlePreference(
-    platform,
-    titleId,
-    preference.watchlisted,
-    preference.watched,
-    preference.rating,
-)
 
 /** What playing a library title starts: a show's next episode, or the film; null when nothing is playable. */
 internal suspend fun resolveTitlePlayback(store: ProfileSyncStore, titleId: String, name: String): PlaybackRequest? {

@@ -66,6 +66,8 @@ import quay.ui.shared.screens.signOutTag
 import quay.ui.theme.QuayTheme
 import java.io.File
 import java.nio.file.Files
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -223,7 +225,9 @@ class ProfilePickerTest {
     fun `Account asks who's watching, and its settings button opens the settings`() {
         val actions = Actions()
         val session = session.copy(profiles = DeviceProfiles(listOf(ada, grace), actions))
-        render("account-picker", 1200, 900, waitFor = "Account", content = {
+        // Without motion: Home's backdrop drift and carousel would play frame after frame before the page counts as
+        // idle, which took CI's CPU renderer past the test's time limit.
+        render("account-picker", 1200, 900, waitFor = "Account", motion = TestMotion(), content = {
             QuayApp(viewModel { HomeViewModel(session.library) }, session, platform, applyTheme = false)
         }) {
             onNodeWithText("Account", useUnmergedTree = true).performClick()
@@ -316,9 +320,10 @@ class ProfilePickerTest {
         width: Int,
         height: Int,
         waitFor: String,
+        motion: CoroutineContext = EmptyCoroutineContext,
         content: @Composable () -> Unit,
         checks: ComposeUiTest.() -> Unit,
-    ) = runDesktopComposeUiTest(width, height) {
+    ) = runDesktopComposeUiTest(width, height, effectContext = motion) {
         setContent { QuayTheme { Surface(content = content) } }
         waitUntil(timeoutMillis = 15_000) {
             onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()

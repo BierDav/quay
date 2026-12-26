@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
+import quay.api.connect.ConnectIdentity
+import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.SessionDTO
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
@@ -67,6 +69,10 @@ class TizenAuth(
 ) {
     private val deviceName = deviceName.trim().take(MAX_NAME).ifEmpty { "Samsung TV" }
     private val mutex = Mutex()
+    private val identity by lazy { ConnectIdentity(store.connectDeviceId(), deviceName, ConnectDevice.Kind.TV) }
+
+    /** Loaded by start() off the drawing thread before any profile can be shown. */
+    internal val connectIdentity: ConnectIdentity get() = identity
     private val mutableState = MutableStateFlow<TizenAuthState>(TizenAuthState.Starting)
     val state: StateFlow<TizenAuthState> = mutableState.asStateFlow()
     private val mutableProfiles = MutableStateFlow<List<ProfileChoice>>(emptyList())
@@ -81,6 +87,7 @@ class TizenAuth(
     /** Opens the default or only profile kept here, or asks which one or to sign in. Works without the server. */
     suspend fun start() = mutex.withLock {
         if (mutableState.value != TizenAuthState.Starting) return@withLock
+        connectIdentity
         val kept = store.load()
         mutableProfiles.value = kept.toChoices()
         val only = kept.atStartup()

@@ -29,6 +29,7 @@ internal class TizenPlatformBridge(
     override val downloads: StateFlow<Map<String, DownloadState>> = MutableStateFlow(emptyMap())
     private val pauseOnMeteredState = MutableStateFlow(false)
     override val pauseOnMetered: StateFlow<Boolean> = pauseOnMeteredState.asStateFlow()
+    override val playsTrailers: Boolean get() = true
     override val supportsDownloads: Boolean get() = false
 
     override fun setPauseOnMetered(enabled: Boolean) {

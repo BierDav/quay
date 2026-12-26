@@ -2,6 +2,7 @@ package quay.tizen
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -20,6 +21,7 @@ import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.UiStateStorage
 import quay.ui.shared.restore.uiStateKey
 import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.LocalLibraryConnect
 import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.tv.TvOwnPages
 import quay.ui.shared.tv.TvPlayerDock
@@ -70,6 +72,7 @@ internal fun AndroidTvScreens(
                 TizenPlatformBridge(auth, state.store.profileId.value) { tizen.uriHandler.openUri(it) }
             }
             val uiState = remember(state.store) { UiStateKeeper(uiStates, uiStateKey(state.server, state.store.profileId.value)) }
+            val player = rememberTvConnect(auth, platform, state.store, uiState)
             val session = TvSession(
                 name = state.name,
                 server = state.server,
@@ -80,8 +83,10 @@ internal fun AndroidTvScreens(
                 error = state.error,
                 uiState = uiState,
             )
-            TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState) }) {
-                App(TvAuthState.SignedIn(session), platform.playerDock)
+            TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState, player) }) {
+                CompositionLocalProvider(LocalLibraryConnect provides player.connect) {
+                    App(TvAuthState.SignedIn(session), platform.playerDock)
+                }
             }
         }
     }

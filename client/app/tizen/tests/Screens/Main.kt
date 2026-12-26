@@ -6,6 +6,7 @@ import System.IO.File
 import System.IO.Path
 import System.Threading.Monitor
 import System.Threading.Thread
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.host.ClrComposeHost
 import androidx.compose.ui.input.key.Key
@@ -41,6 +42,7 @@ import org.jetbrains.skia.impl.NativeReleaseQueue
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
 import quay.tizen.FileUiStateStorage
+import quay.tizen.LocalTrailerResolver
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
 import quay.tizen.ReportFailure
@@ -50,6 +52,7 @@ import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
+import quay.youtube.YouTubeStreamResolver
 
 /** Of the pictures; smaller under QEMU, where drawing is slow. */
 private var height = 1080
@@ -154,9 +157,12 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
 
     init {
         TvPlayers.attach(player)
+        val youtube = YouTubeStreamResolver(baseUrl = address.load().ifEmpty { "http://127.0.0.1:1" })
         host.setContent {
             ReportFailure { failure = it }
-            QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope, androidTvScreens = android)
+            CompositionLocalProvider(LocalTrailerResolver provides youtube) {
+                QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope, androidTvScreens = android)
+            }
         }
     }
 
@@ -174,6 +180,24 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
             }
             Thread.Sleep(FRAME_MS)
         }
+    }
+
+    /** A hidden TV still dispatches work, but its GL thread may never draw the next frame. */
+    fun hideDuringPreview() {
+        val before = player.opened
+        platform.architectureComponentsOwner.setLifecycleState(Lifecycle.State.CREATED)
+        try {
+            for (step in 1..100) {
+                work.run()
+                if (!player.playing) break
+                Thread.Sleep(FRAME_MS)
+            }
+            check(!player.playing) { "The preview kept playing behind another app" }
+        } finally {
+            platform.architectureComponentsOwner.setLifecycleState(Lifecycle.State.RESUMED)
+        }
+        waitFor("preview resumes") { player.playing }
+        expect(before, player.opened, "the preview resumed in place")
     }
 
     private fun nodes(): List<SemanticsNode> {
@@ -291,9 +315,9 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
      * A test that failed may have left the player open, which would keep the remote's keys from this test too.
      */
     fun open(page: String) {
-        if (failed > 0 && player.isOpen) {
+        if (failed > 0 && player.isOpen && !player.cropped) {
             media("XF86AudioStop")
-            waitFor("closed player after a failed test") { !player.isOpen }
+            waitFor("closed player after a failed test") { !player.isOpen || player.cropped }
         }
         press(if (page == "Account") "Home" else "Account")
         press(page)
@@ -336,6 +360,16 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
     /** Whether the TV's video shows through at a point, in percent: nothing is drawn there. */
     fun isHole(x: Int, y: Int): Boolean =
         Bitmap.makeFromImage(surface.makeImageSnapshot()).getColor(width * x / 100, height * y / 100) == 0
+
+    /** Sample the video away from the copy and the dark edges after the preview has faded in. */
+    fun checkPreviewVisible() {
+        frames(40)
+        val bounds = player.place.split(" ").map { it.toInt() }
+        val x = bounds[0] + bounds[2] * 85 / 100
+        val y = bounds[1] + bounds[3] * 35 / 100
+        val alpha = Bitmap.makeFromImage(surface.makeImageSnapshot()).getColor(x, y) ushr 24
+        check(alpha < 128) { "Home covers the video at $x,$y (alpha $alpha, bounds ${player.place})" }
+    }
 
     fun close() {
         host.close()
@@ -390,7 +424,7 @@ internal fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = scree
     } catch (
         @Suppress("TooGenericExceptionCaught") e: Throwable,
     ) {
-        tv.picture("failed-" + name.replace(" ", "-"))
+        tv.picture("failed-" + name.replace(Regex("[^A-Za-z0-9._-]+"), "-"))
         throw e
     }
 }
@@ -410,11 +444,13 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         // Only the desktop layout has arrows beside the first picture's dots. A phone's would be far too large on a TV.
         tv.waitFor("desktop layout") { "Next featured title" in tv.icons() }
         tv.picture("8-home")
+        tv.checkPreview(muted = true)
     }
     page(tv, "a title opens before it has synced, and Back returns", "Home") {
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitFor("focus on Back") { tv.focused() == "Back" }
+        tv.waitFor("preview released behind the page") { !tv.player.isOpen }
         tv.picture("20-not-synced")
         tv.back()
         tv.waitFor("focus on Home's page") { tv.focused() != "Back" }
@@ -448,6 +484,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("13-series")
         tv.goTo("Trailer", listOf(Key.DirectionUp))
         tv.picture("13-series-trailer")
+        tv.playTrailer(server)
         tv.goTo("S01E01", down)
         tv.picture("14-episode")
         tv.goTo("S01E02", listOf(Key.DirectionRight))
@@ -589,6 +626,63 @@ private const val STEREO = "$FILM?video=hevc"
 private const val SURROUND = "$FILM?surround=only&video=hevc"
 private val full get() = "0 0 $width $height"
 
+/** The first slide starts two minutes into the film. The host gives it a clipped rectangle of its own. */
+internal fun Tv.checkPreview(muted: Boolean) {
+    waitFor("Home preview at its start position") {
+        player.playing && player.positionMs >= 120_000L && player.cropped && player.place != full
+    }
+    expect("open $STEREO", player.asked.last { it.startsWith("open ") }, "preview stream")
+    expect(if (muted) 0f else 1f, player.volume, "preview volume")
+    checkPreviewVisible()
+    val count = player.opened
+    player.playedTo(146_000L)
+    waitFor("preview loops back to the clip") { player.positionMs in 120_000L..124_000L }
+    expect(count, player.opened, "same stream after looping")
+}
+
+/** Start from the series' Trailer button, dock, restore, then close and return to the same button. */
+internal fun Tv.playTrailer(server: FakeQuay) {
+    opened.clear()
+    val starts = server.RequestCount("startPlayback")
+    for (progressive in listOf(false, true)) {
+        server.ProgressiveTrailer = progressive
+        val url = if (progressive) "https://media.test/videoplayback?sig=c%2Fd" else "https://media.test/master.m3u8?sig=a%2Fb"
+        val before = player.asked.size
+        server.RefuseTrailer = !progressive
+        press(Key.Enter)
+        if (!progressive) {
+            waitForText("Playback stopped")
+            expect(before, player.asked.size, "player commands while the trailer is unavailable")
+            expect(emptyList<String>(), opened, "browser links on failure")
+            server.RefuseTrailer = false
+        }
+        waitFor("trailer playing") { player.playing && player.positionMs > 500 && player.place == full }
+        expect(listOf("open $url"), player.asked.drop(before).filter { it.startsWith("open ") }, "trailer source")
+        expect(null, player.openHeaders, "trailer headers")
+        expect(0L, player.openPosition, "trailer start")
+        if (!progressive) {
+            player.playedTo(45_000)
+            waitFor("hidden trailer controls") { "Video" in focused() && "Pause" !in focused() && isHole(50, 50) }
+            back()
+            waitFor("docked trailer and focus on Trailer") {
+                player.playing && player.place != full && player.place.isNotEmpty() && "Trailer" in focused()
+            }
+            media("XF86AudioPlay")
+            waitFor("full screen trailer") { player.place == full && player.playing }
+            val opens = player.opened
+            player.fail(ERROR_CODEC, "VideoCodecNotSupported")
+            waitFor("MP4 retry after the TV rejected HLS") { player.opened > opens && player.playing }
+            expect("open https://media.test/videoplayback?sig=c%2Fd", player.asked.last { it.startsWith("open ") }, "codec retry")
+            expect(null, player.openHeaders, "MP4 retry headers")
+        }
+        media("XF86AudioStop")
+        waitFor("closed trailer and focus on Trailer") { !player.isOpen && "Trailer" in focused() }
+    }
+    server.ProgressiveTrailer = false
+    expect(starts, server.RequestCount("startPlayback"), "Quay playback requests")
+    expect(emptyList<String>(), opened, "browser links")
+}
+
 /** The film's page from Home, after the player closed. */
 private fun openFilmAgain(tv: Tv) {
     tv.open("Home")
@@ -605,7 +699,7 @@ private fun playing(tv: Tv) {
     page(tv, "a film plays, and its picture shows through the app", null) {
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
-        check(player.asked.first() == "open $SURROUND") { "asked: ${player.asked}" }
+        check(player.asked.last { it.startsWith("open ") } == "open $SURROUND") { "asked: ${player.asked}" }
         expect(full, player.place, "the video's place")
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
     }
@@ -679,8 +773,11 @@ private fun playing(tv: Tv) {
     }
     page(tv, "Stop closes the player, and the film goes on from there", null) {
         val stopped = player.positionMs
+        val commands = player.asked.size
         tv.media("XF86AudioStop")
-        tv.waitFor("closed player") { !player.isOpen && player.place == "" }
+        // Home can already be playing its own preview by the time the key returns.
+        tv.waitFor("closed film") { "close" in player.asked.drop(commands) }
+        tv.checkPreview(muted = true)
         openFilmAgain(tv)
         tv.press(Key.Enter)
         tv.waitFor("film where it was") { player.playing && player.positionMs > stopped - 10_000 }

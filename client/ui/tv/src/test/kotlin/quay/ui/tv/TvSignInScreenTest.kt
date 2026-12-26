@@ -1,8 +1,6 @@
 package quay.ui.tv
 
 import android.app.Application
-import android.content.ComponentName
-import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
@@ -14,8 +12,6 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextRange
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -24,7 +20,7 @@ import kotlin.test.assertEquals
 /** The server's address is typed with a remote: no tap ever puts the cursor behind the "https://" it starts with. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [ROBOLECTRIC_SDK], application = Application::class, qualifiers = "w960dp-h540dp-land-television-xhdpi")
+@Config(sdk = [ROBOLECTRIC_SDK], application = Application::class, qualifiers = TV_SCREEN)
 class TvSignInScreenTest {
     private val used = mutableListOf<String>()
     private val signIn = object : TvSignIn {
@@ -36,10 +32,7 @@ class TvSignInScreenTest {
     }
 
     @BeforeTest
-    fun registerTestActivity() {
-        val app = RuntimeEnvironment.getApplication()
-        shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
-    }
+    fun setUp() = registerTestActivity()
 
     @Test
     fun `typing goes behind https`() = runComposeUiTest {
@@ -74,6 +67,3 @@ class TvSignInScreenTest {
 
     private fun ComposeUiTest.address() = onNode(hasSetTextAction())
 }
-
-/** The newest Android SDK that Robolectric (see libs.versions.toml) runs; the app itself targets a newer one. */
-private const val ROBOLECTRIC_SDK = 36

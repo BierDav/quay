@@ -1,8 +1,7 @@
 # Quay on Samsung TVs (Tizen)
 
-> **No longer maintained.** The Samsung TV app stays as it is and gets no new features or fixes; Quay's TV app is
-> the Android TV app. Samsung TVs may come back one day through a Kotlin compiler for the CLR (.NET), which Tizen
-> runs natively, instead of the web app in TV mode.
+> **The web launcher described here is no longer maintained.** The [native Samsung TV app](tizen-dotnet.md)
+> runs on Tizen .NET and [plays trailers inside Quay](tizen-dotnet.md#trailers).
 
 Samsung TVs run Tizen, whose apps are web pages packaged as a `.wgt`. Quay's TV app is a small package,
 installed once through the TV's Developer Mode, whose only page is a launcher: it checks the TV's web engine and
@@ -152,7 +151,7 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
 - **10-foot scale:** everything is laid out on a 960 dp wide screen (twice as large on a 1080p TV), with a safe
   margin at the edges. The blur behind the rail, the title header and the player's controls becomes a plain tint,
   which a TV's engine draws far more cheaply.
-- **Links** (a trailer on YouTube, say, or any page of the Quay server that isn't the app) open in the TV's own
+- **Links in the web launcher** (including YouTube trailers and other pages on the Quay server) open in the TV's own
   browser; Quay stays open behind it, and the TV's Back or app bar returns to it. Off the TV, and with `?tv=1` in a
   desktop browser, they open in a new tab as usual.
 - **Sign-in:** by pairing ([design.md](design.md#sign-in)), never inside the TV app's web view, which has no

@@ -55,10 +55,13 @@ class YouTubeStreamResolver(
     private var visitor: Pair<String, Instant>? = null
 
     /** The best stream for [videoId]: HLS where a client offers it, else a progressive MP4. */
-    suspend fun resolve(videoId: String): YouTubeStream {
+    suspend fun resolve(videoId: String): YouTubeStream = resolve(videoId, preferProgressive = false)
+
+    /** A player that rejected the HLS stream can try the progressive MP4 first on its next attempt. */
+    suspend fun resolve(videoId: String, preferProgressive: Boolean): YouTubeStream {
         val failures = mutableListOf<String>()
         val clients = if (VIDEO_ID.matches(videoId)) {
-            CLIENTS
+            if (preferProgressive) CLIENTS.sortedByDescending { it.progressive } else CLIENTS
         } else {
             emptyList<InnerTubeClient>().also {
                 failures += "not a YouTube video ID"
