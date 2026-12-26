@@ -141,6 +141,7 @@ internal static class Program
 
         Answer("approved");
         Shows("signed in");
+        if (!Older) Check("the paired TV authenticates on Connect over WSS", Wait(() => Devices() == 1));
         Rest();
         See("sign-in-2-signed-in");
         AtRest("signed in", before);
@@ -150,6 +151,7 @@ internal static class Program
         Press(RemoteKey.Right); // "Add profile", beside the only one
         Press(RemoteKey.Enter);
         Shows("showing a code");
+        if (!Older) Check("the previous profile leaves Connect", Wait(() => Devices() == 0));
         for (var i = 0; i < 6; i++) Frame();
         // By now the server has named its Sentry, and keys are what a replay is made for.
         var codeFrom = Now();
@@ -159,6 +161,7 @@ internal static class Program
         var codeTo = Now();
         Answer("approved-bob");
         Shows("signed in");
+        if (!Older) Check("the new profile joins Connect", Wait(() => Devices() == 1));
         Rest();
         AtRest("on Home with two profiles", before);
 
@@ -244,8 +247,10 @@ internal static class Program
         var started = Now();
         Shows("choosing a profile");
         Rest();
+        Check("the profile picker stays offline", Wait(() => Devices() == 0));
         Press(RemoteKey.Enter);
         Shows("signed in");
+        Check("the stored profile rejoins Connect", Wait(() => Devices() == 1));
         Rest();
         See("library-1-before");
         var before = _drawn;
@@ -303,6 +308,7 @@ internal static class Program
         Check("... and the server gets where it stood", Sleep(30, () => Uploaded(700)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         Check("the sync is still on then", Streams() == 1);
+        Check("the hidden TV stops taking commands", Sleep(30, () => Devices() == 0));
         var paused = Sleep(120, () => Streams() == 0);
         Check($"the sync pauses after {clock.Elapsed.TotalSeconds:F0} s", paused && clock.Elapsed.TotalSeconds >= 59);
         Answer("overview");
@@ -310,6 +316,7 @@ internal static class Program
         Check("it stays off", Streams() == 0);
         FromElsewhere(AppEvent.Shown);
         Check("in front again, the sync is on", Wait(() => Streams() == 1));
+        Check("in front again, the TV rejoins Connect", Wait(() => Devices() == 1));
     }
 
     private static void Plays(int second, bool playing = true)
@@ -548,6 +555,7 @@ internal static class Program
     // ---- the server ----
 
     private static int Streams() => int.Parse(File.ReadAllText(Path.Combine(_server, "streams.txt")));
+    private static int Devices() => int.Parse(File.ReadAllText(Path.Combine(_server, "devices.txt")));
 
     /// <summary>Every position that the server got.</summary>
     private static string Uploads() => string.Join(" ", Regex.Matches(File.ReadAllText(Path.Combine(_server, "uploads.txt")),
