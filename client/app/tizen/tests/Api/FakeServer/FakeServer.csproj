@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A stand-in for Quay's server on 127.0.0.1. In C#, so that DotKt can't make the same mistake on both ends. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Quay.FakeServer</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The TV app's, whose projects need a TV or the whole app. -->
+    <Compile Include="../../../app/host/Crashes.cs" LinkBase="Host" />
+    <Compile Include="../../../app/library/UnhandledErrors.cs" LinkBase="Library" />
+    <ProjectReference Include="../../../clrLib/tests/FakeSync/FakeSync.csproj" />
+  </ItemGroup>
+</Project>

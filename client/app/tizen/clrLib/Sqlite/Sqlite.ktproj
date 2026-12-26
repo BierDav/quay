@@ -1,0 +1,13 @@
+<Project Sdk="DotKt.Sdk.Mpp">
+  <!-- SQLite for PowerSync's SDK and Room on .NET: a driver for androidx.sqlite's interfaces over SQLitePCLRaw. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Quay.Sqlite</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DotKtX.AndroidX.Sqlite" Version="$(DotKtXSqliteVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Sqlite.Async" Version="$(DotKtXSqliteVersion)" />
+    <!-- 2.1.x ships libe_sqlite3.so for linux-armel, enough for the tests. The TV app compiles SQLite itself (app/library). -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="$(QuaySqliteVersion)" />
+  </ItemGroup>
+</Project>

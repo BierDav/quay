@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    libtvscene.so: Quay for the TV host, compiled ahead of time with its own .NET runtime. It exports the C functions of
+    tvscene.h (BierDav/dotktx.compose.tizen), on top of ../scene. app/README.md has the commands; a TV's needs
+      -r linux-arm -p:Armel=true -p:ArmelPackDir=… -p:SysRoot=…
+    SkikoDir is the folder of the libskiko.so to link with.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <KotlinProgram>QuayScene</KotlinProgram>
+    <AssemblyName>tvscene</AssemblyName>
+    <RootNamespace>Quay.Library</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <!-- Else .NET needs ICU, which is not known to be on every TV and has 35 MB. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- So that .NET accepts the TV's language, which has no data then. -->
+    <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- In a Debug build too, which can use the one Quay.Tizen that is there. -->
+    <Optimize>true</Optimize>
+    <_TizenHost>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/</_TizenHost>
+    <_QuayResources>$(QuayClientDir)core/ui/build/generated/compose/resourceGenerator/preparedResources/commonMain/composeResources/</_QuayResources>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(_TizenHost)kotlin/SceneLib/Exports.cs;$(_TizenHost)src/TvScene/NativeSceneAbi.cs" LinkBase="Host" />
+    <ProjectReference Include="../scene/QuayScene.ktproj" />
+    <!-- What kotlinx.serialization's functions without a serializer look up by name (AotRoots' README); eng/AotRoots.targets has the rest. -->
+    <TrimmerRootAssembly Include="Quay.Tizen" />
+  </ItemGroup>
+
+  <!-- Strings, font and logo, under the paths Compose's resource reader asks for: the library doesn't know the TPK's folder. -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(_QuayResources)**/*" LogicalName="composeResources/quay.ui.resources/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../artifacts/tls/cacert.pem" LogicalName="cacert.pem" />
+  </ItemGroup>
+
+  <!-- Linked directly, so a function it lacks fails the build and not the TV. The loader finds libskiko.so beside this library. -->
+  <ItemGroup>
+    <DirectPInvoke Include="skiko" />
+    <NativeLibrary Include="$(SkikoDir)/libskiko.so" />
+    <LinkerArg Include="-Wl,-rpath,'$ORIGIN'" />
+  </ItemGroup>
+  <Target Name="CheckSkiko" BeforeTargets="PrepareForILLink;IlcCompile">
+    <Error Condition="!Exists('$(SkikoDir)/libskiko.so')" Text="SkikoDir must have the libskiko.so to link with: '$(SkikoDir)'" />
+  </Target>
+  <Target Name="ShipSkiko" AfterTargets="Publish">
+    <Copy SourceFiles="$(SkikoDir)/libskiko.so" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Import Project="$(_TizenHost)eng/NativeAotVersion.targets" />
+  <Import Project="$(_TizenHost)samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+  <Import Project="../../eng/Sqlite.targets" />
+  <Import Project="../../eng/AotRoots.targets" />
+</Project>

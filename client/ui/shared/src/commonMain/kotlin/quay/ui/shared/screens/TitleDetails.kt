@@ -70,6 +70,8 @@ import quay.ui.resources.title_technical_sound
 import quay.ui.resources.title_technical_subtitles
 import quay.ui.resources.title_up_to
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvRememberFocus
+import quay.ui.shared.tv.tvRingShape
 import kotlin.math.roundToInt
 
 /** What the catalogue knows of a title, for [TitleDetails]. */
@@ -107,11 +109,18 @@ internal fun TitleDetails(facts: TitleFacts, stored: List<StoredVideo>, modifier
     }
 }
 
+/** Between a text that a TV remote can focus and the ring around it. */
+internal val TextRingPadding = 6.dp
+
 @Composable
 private fun About(facts: List<Pair<String, String>>, columns: Int) {
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
-    val remote = if (LocalTvMode.current) Modifier.focusable(interactionSource = interactions) else Modifier
+    val remote = if (LocalTvMode.current) {
+        Modifier.tvRememberFocus().tvRingShape(12.dp, TextRingPadding).focusable(interactionSource = interactions)
+    } else {
+        Modifier
+    }
     Column(
         modifier = Modifier.fillMaxWidth().then(remote).padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

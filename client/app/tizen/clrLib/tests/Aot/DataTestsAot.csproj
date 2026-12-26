@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The data tests compiled ahead of time. A C# program that calls the Kotlin one, for two reasons:
+      - DotKt marks its executables as libraries in the PE header, so ilc finds "No entrypoint module" in them.
+      - It is the shape of the TV app: C# owns the process or the exports, Kotlin is referenced.
+    net11.0, because the ilc of .NET 10 crashes on DotKtX.Coroutines.
+      dotnet publish -c Release -r <rid>, then run the binary
+    It has the SQLite inside that the TV app has (eng/Sqlite.targets). For a TV's processor add the options of app/library.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <KotlinProgram>DataTests</KotlinProgram>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- The referenced program is only used as a library. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../DataTests.ktproj" />
+  </ItemGroup>
+  <!-- The libraries that stay whole are in eng/AotRoots.targets, for the TV app too, so that these tests find what is missing there. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="DataTests" />
+  </ItemGroup>
+  <Import Project="../../../eng/NativeAot.targets" />
+  <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+  <Import Project="../../../eng/Sqlite.targets" />
+  <Import Project="../../../eng/AotRoots.targets" />
+</Project>

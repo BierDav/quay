@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- api-version is the platform version (9.0), not the TizenFX API level (12). -->
+<manifest package="io.github.bierdav.quay" version="0.4.0" api-version="9.0" xmlns="http://tizen.org/ns/packages">
+  <profile name="tv" />
+  <ui-application appid="io.github.bierdav.quay" exec="Quay.dll" type="dotnet" multiple="false" nodisplay="false" taskmanage="true" launch_mode="single">
+    <label>Quay</label>
+    <icon>Quay.png</icon>
+  </ui-application>
+  <privileges>
+    <privilege>http://tizen.org/privilege/internet</privilege>
+    <!-- The remote's media keys reach the app only once it asks for them. -->
+    <privilege>http://tizen.org/privilege/tv.inputdevice</privilege>
+    <!-- "Sign in on this TV" opens a page in the TV's browser. -->
+    <privilege>http://tizen.org/privilege/appmanager.launch</privilege>
+  </privileges>
+</manifest>

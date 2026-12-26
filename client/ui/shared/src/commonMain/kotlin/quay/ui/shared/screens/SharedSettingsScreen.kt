@@ -114,6 +114,9 @@ import quay.ui.shared.pagePadding
 import quay.ui.shared.pairing.SignInTvSection
 import quay.ui.shared.restore.rememberPageScrollState
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvLayer
+import quay.ui.shared.tv.tvLayerStart
+import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
 
 /** Windows whose page is at least this wide show the profile's settings and the device's side by side. */
@@ -233,23 +236,28 @@ private fun ProfilesGroup(profiles: DeviceProfiles, session: QuaySession?, error
         }
     }
     leaving?.let { profile ->
-        AlertDialog(
-            onDismissRequest = { leaving = null },
-            title = { Text(quayString(Res.string.account_sign_out_title, profile.name)) },
-            text = { Text(quayString(Res.string.account_sign_out_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        leaving = null
-                        profiles.actions.signOut(profile)
-                    },
-                    modifier = Modifier.testTag(CONFIRM_SIGN_OUT_TAG),
-                ) { Text(quayString(Res.string.account_sign_out)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { leaving = null }) { Text(quayString(Res.string.action_cancel)) }
-            },
-        )
+        TvLayer { layer ->
+            AlertDialog(
+                onDismissRequest = { leaving = null },
+                modifier = layer,
+                title = { Text(quayString(Res.string.account_sign_out_title, profile.name)) },
+                text = { Text(quayString(Res.string.account_sign_out_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            leaving = null
+                            profiles.actions.signOut(profile)
+                        },
+                        modifier = Modifier.testTag(CONFIRM_SIGN_OUT_TAG),
+                    ) { Text(quayString(Res.string.account_sign_out)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { leaving = null }, modifier = Modifier.tvLayerStart()) {
+                        Text(quayString(Res.string.action_cancel))
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -456,7 +464,7 @@ private fun WatchSyncLinkForm(
         OutlinedTextField(
             value = email,
             onValueChange = onEmailChange,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner),
             label = { Text(quayString(Res.string.watch_sync_email)) },
             singleLine = true,
             enabled = !busy,
@@ -465,7 +473,7 @@ private fun WatchSyncLinkForm(
         OutlinedTextField(
             value = password,
             onValueChange = onPasswordChange,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner),
             label = { Text(quayString(Res.string.watch_sync_password)) },
             singleLine = true,
             enabled = !busy,
@@ -514,7 +522,7 @@ private fun LanguageGroup() {
 @Composable
 private fun LanguageOption(label: String, detail: String?, selected: Boolean, onSelect: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().tvRingShape(8.dp)
             .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -1,0 +1,7 @@
+{
+  "code": "ABCD-EFGH",
+  "expiresAt": "2030-01-02T03:04:05.678Z",
+  "interval": 1,
+  "pollToken": "ppppppppppppppppppppppppppppppppppppppppppp",
+  "verificationUrl": "https://quay.example.test/pair"
+}

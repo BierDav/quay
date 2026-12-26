@@ -62,6 +62,8 @@ import quay.ui.resources.Res
 import quay.ui.resources.title_collapsed
 import quay.ui.resources.title_expanded
 import quay.ui.shared.pagePadding
+import quay.ui.shared.tv.tvRememberFocus
+import quay.ui.shared.tv.tvRingShape
 
 /**
  * A preview floats above the last row of the page, so hovering never scrolls the target out from under the mouse.
@@ -104,7 +106,7 @@ internal fun DetailDisclosure(
                         expanded = false
                         reveal = false
                         true
-                    }.clickable(
+                    }.tvRememberFocus().tvRingShape(16.dp).clickable(
                         interactionSource = interactions,
                         indication = ripple(enableFocusIndication = false, enableHoverIndication = false),
                         role = Role.Button,

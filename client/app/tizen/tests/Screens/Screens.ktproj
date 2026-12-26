@@ -1,0 +1,30 @@
+<Project Sdk="DotKt.Sdk">
+  <!--
+    The TV app's screens: signing in, typing the server's address, picking a profile, all pages, the player and the error page. Drawn into pictures, operated
+    with the remote's keys, against the fake server of ../Api. Aot/ compiles it ahead of time.
+    Needs libskiko (ci-clr-native-desktop of BierDav/skiko) next to the program:
+      Screens <folder for the pictures> [height of the pictures] [pages | errors, for only one part]
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Screens</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DotKtKotcOptions>-opt-in=androidx.compose.ui.ExperimentalComposeUiApi -opt-in=androidx.compose.ui.InternalComposeUiApi</DotKtKotcOptions>
+  </PropertyGroup>
+  <ItemGroup>
+    <KotlinCompile Remove="Aot/**" />
+    <Content Include="../Api/responses/*" LinkBase="responses" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Quay.Tizen.ktproj" />
+    <ProjectReference Include="../../clrLib/Schmaeh/Schmaeh.ktproj" />
+    <ProjectReference Include="../../app/scene/QuayScene.ktproj" />
+    <ProjectReference Include="../Api/FakeServer/FakeServer.csproj" />
+    <ProjectReference Include="../../clrLib/tests/FakeSync/FakeSync.csproj" />
+    <PackageReference Include="DotKtX.Compose.Tizen.SceneApi" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Compose.Tizen.Player.Kt" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
+  </ItemGroup>
+  <Import Project="../../eng/PowerSyncCore.targets" />
+</Project>

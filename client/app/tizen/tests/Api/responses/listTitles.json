@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "01950000-0000-7000-8000-000000000101",
+      "kind": "movie",
+      "name": {
+        "de": "Matrix"
+      },
+      "originalTitle": "The Matrix",
+      "images": {
+        "poster": {},
+        "logo": {}
+      },
+      "availableCount": 1,
+      "slotCount": 1,
+      "year": 1999
+    }
+  ],
+  "nextCursor": "next+/="
+}

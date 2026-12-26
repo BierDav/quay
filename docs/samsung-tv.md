@@ -1,8 +1,7 @@
 # Quay on Samsung TVs (Tizen)
 
-> **No longer maintained.** The Samsung TV app stays as it is and gets no new features or fixes; Quay's TV app is
-> the Android TV app. Samsung TVs may come back one day through a Kotlin compiler for the CLR (.NET), which Tizen
-> runs natively, instead of the web app in TV mode.
+> **The web launcher described here is no longer maintained.** The [native Samsung TV app](tizen-dotnet.md)
+> runs on Tizen .NET and [plays trailers inside Quay](tizen-dotnet.md#trailers).
 
 Samsung TVs run Tizen, whose apps are web pages packaged as a `.wgt`. Quay's TV app is a small package,
 installed once through the TV's Developer Mode, whose only page is a launcher: it checks the TV's web engine and
@@ -134,8 +133,10 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   item and glides to the next one; rows jump (in one frame, rather than gliding) to keep it in view, since every
   frame of a glide is a whole screen the TV has to draw. Up and down also leave a text field.
 - **Back** (key code 10009; Escape in a browser): closes the player's side card, takes focus from the player's
-  controls back to the video, closes the player, a title page or a list, returns from Search or Account to Home,
-  and on Home leaves the app.
+  controls back to the video, closes the player, a title page or a list, and returns from Search or Account to Home.
+  On Home it goes to the top of the page, then to the rail, and only then leaves the app, as on Android TV.
+- **Rail:** the remote enters it on the page that is open, and Right returns to the item it came from. OK on the page
+  that is open leads into it.
 - **Coming back** to a page gives focus to the item that opened the page above it; a title page opens on its
   watch button.
 - **Player:** OK plays and pauses, up or down bring up the controls with focus on the play button (from where the
@@ -150,7 +151,7 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
 - **10-foot scale:** everything is laid out on a 960 dp wide screen (twice as large on a 1080p TV), with a safe
   margin at the edges. The blur behind the rail, the title header and the player's controls becomes a plain tint,
   which a TV's engine draws far more cheaply.
-- **Links** (a trailer on YouTube, say, or any page of the Quay server that isn't the app) open in the TV's own
+- **Links in the web launcher** (including YouTube trailers and other pages on the Quay server) open in the TV's own
   browser; Quay stays open behind it, and the TV's Back or app bar returns to it. Off the TV, and with `?tv=1` in a
   desktop browser, they open in a new tab as usual.
 - **Sign-in:** by pairing ([design.md](design.md#sign-in)), never inside the TV app's web view, which has no
@@ -185,7 +186,7 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   - `{action: 'open', url}` opens an http(s) URL in the TV's browser with `tizen.application.launchAppControl`
     (operation `http://tizen.org/appcontrol/operation/view`), naming the browser (`org.tizen.browser`) so no other
     app that claims the URL opens instead; only if the browser can't be launched does any app that takes the view
-    operation get it. `{action: 'exit'}` closes the app (Back on Home). The launcher acts only on messages from
+    operation get it. `{action: 'exit'}` closes the app (Back on Home, from the rail). The launcher acts only on messages from
     its frame's window at the web app's origin, and opens only http and https URLs (`tizen/launcher/bridge.js`).
   - A web app that doesn't answer within 3 seconds of loading (one from before the bridge) is opened as the whole
     page instead, as launchers before the bridge did: Back on its Home goes back through the history to the
@@ -197,12 +198,13 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   `X-Frame-Options`.)
 - `client/app/web/.../TvWeb.kt` detects TV mode, catches the remote's Back and media keys before Compose (on the
   window, while capturing), keeps the keyboard on Compose's canvas, and scales the density. In the TV app
-  (`isTizenApp`) it sends every link (`openLink`, also Compose's `LocalUriHandler`) and Back on Home (`exitTvApp`)
+  (`isTizenApp`) it sends every link (`openLink`, also Compose's `LocalUriHandler`) and Back on Home, from the rail (`exitTvApp`)
   over the bridge when the launcher answered (`hasTvBridge`); its pairing sign-in offers no identity provider's
   page (`tvInAppSignIn`) and opens the pairing page in the TV's browser (`tvExternalOpener`).
 - `client/ui/shared/.../tv/` holds TV mode itself, for every platform: `TvRemoteScope` (D-pad focus, the focus
   ring, Back as a `NavigationEventInput`, leaving the app at the root), `TvPageFocus` (each page's first and
-  remembered focus, after Android TV's `TvFocusMemory`). The shared screens read `LocalTvMode` where TV mode
+  remembered focus, after Android TV's `TvFocusMemory`), `TvLayer` (the same ring and keys in a menu or a dialog, which
+  lies in a layer of its own over the page: put each one that a TV can open into it). The shared screens read `LocalTvMode` where TV mode
   changes them; the player reads `LocalTvRemote` for the media keys.
 
 ## Troubleshooting

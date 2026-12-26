@@ -85,6 +85,22 @@ class TvRowPageTest {
     }
 
     @Test
+    fun `a restored card that arrives in view leaves focus where the viewer moved it`() = runComposeUiTest {
+        rows = listOf("films")
+        showForRemote { Pages() }
+        leaveFrom("films:2")
+
+        rows = emptyList()
+        comeBack()
+        onNodeWithTag(TOP).requestFocus().assertIsFocused()
+        rows = listOf("films")
+        waitForIdle()
+
+        onNodeWithTag("films:2").assertIsDisplayed()
+        onNodeWithTag(TOP).assertIsFocused()
+    }
+
+    @Test
     fun `the page stays where the user went before the card was there`() = runComposeUiTest {
         showForRemote { Pages() }
         leaveFrom("films:2")

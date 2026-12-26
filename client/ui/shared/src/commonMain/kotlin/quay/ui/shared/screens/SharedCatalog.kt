@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +49,8 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvRememberFocus
+import quay.ui.shared.tv.tvRingShape
 
 internal const val LOCAL_LIBRARY_SOURCE = "local:library"
 internal const val LOCAL_WATCHLIST_SOURCE = "local:watchlist"
@@ -109,17 +115,28 @@ internal fun CategoryRowHeader(
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
 ) {
-    val inset = gutters(horizontalPadding)
-    val rowModifier = when {
-        onSeeAll == null -> modifier.fillMaxWidth().padding(inset)
-
-        // Down from a screen-wide focus target picks a card in the middle of the shelf, skipping the first ones.
-        LocalTvMode.current -> modifier.padding(inset).clickable(onClick = onSeeAll)
-
-        else -> modifier.fillMaxWidth().clickable(onClick = onSeeAll).padding(inset)
+    val tv = LocalTvMode.current
+    val seeAll = if (onSeeAll != null) {
+        // On a TV the ring is enough: the highlight would end right at the letters.
+        val indication = LocalIndication.current.takeUnless { tv }
+        // Beside the name is nothing to go to, and the remote would end up on a card of the row above or below.
+        Modifier.tvRememberFocus().tvRingShape(Dp.Infinity, padding = 0.dp, horizontalPadding = 10.dp)
+            .focusProperties { if (tv) end = FocusRequester.Cancel }
+            .clickable(interactionSource = null, indication = indication, onClick = onSeeAll)
+    } else {
+        Modifier
     }
+    // The whole row takes a click, but a TV remote's focus is only on what there is to see. The middle of the whole
+    // row is the middle of the screen: Down from the first cards would pass it by, and from it lead to a card far off.
+    // It starts where the cards do, so that Left from the first one leads to the rail and not up here.
+    val row = modifier.fillMaxWidth()
+    val sides = Modifier.padding(gutters(horizontalPadding))
     Row(
-        modifier = rowModifier.padding(vertical = 2.dp),
+        modifier = if (tv) {
+            row.then(sides).wrapContentWidth(Alignment.Start).then(seeAll).padding(vertical = 2.dp)
+        } else {
+            row.then(seeAll).then(sides).padding(vertical = 2.dp)
+        },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -157,6 +174,7 @@ internal fun CatalogShelf(
     onSelect: (CatalogItemDTO) -> Unit,
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
+    remembersCard: Boolean = false,
 ) {
     if (items.isEmpty()) return
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -164,6 +182,7 @@ internal fun CatalogShelf(
         ShelfRow(
             contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            remembersCard = remembersCard,
         ) {
             items(items, key = { "${it.kind}-${it.tmdbId}" }) { item ->
                 CatalogPosterCard(

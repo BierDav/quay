@@ -371,6 +371,7 @@ internal fun LibraryShelfRow(
         ShelfRow(
             contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            newestFirst = true,
         ) {
             items(titles.itemCount, key = titles.itemKey { it.id.value }) { index ->
                 LibraryThumbnailCard(

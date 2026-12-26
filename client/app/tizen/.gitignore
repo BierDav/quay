@@ -1,0 +1,8 @@
+artifacts/
+artifacts-ports.md
+build.log
+lib/
+out-test/
+pictures/
+Quay.tpk
+__pycache__/

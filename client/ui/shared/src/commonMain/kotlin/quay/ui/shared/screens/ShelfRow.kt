@@ -12,9 +12,16 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -26,14 +33,18 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import quay.ui.shared.tv.LocalTvFocusMemory
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.TvLazyRow
+import quay.ui.shared.tv.tvRememberFocus
 
 /**
  * A horizontal shelf of cards that, flung by a finger or a touchpad, comes to rest with a card at its start: right at
  * the [contentPadding]'s start, so the first card in view lines up with the page's margin and the row's title above it.
  * A wheel moves it freely until scrolling settles, then the nearest card lines up at the same margin. At its very end
- * the row stays put instead, with the last card in full view. A mouse drag leaves the row where it stops.
+ * the row stays put instead, with the last card in full view. A mouse drag leaves the row where it stops. [newestFirst]
+ * is for a row that new cards join at its start ([tvStaysAtStart]). A TV's remote comes back into a row that
+ * [remembersCard] on the card it left, and into any other on the card nearest to where it was.
  */
 @Composable
 internal fun ShelfRow(
@@ -41,10 +52,15 @@ internal fun ShelfRow(
     horizontalArrangement: Arrangement.Horizontal,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
+    newestFirst: Boolean = false,
+    remembersCard: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     if (LocalTvMode.current) {
-        TvLazyRow(state, contentPadding, horizontalArrangement, modifier, content)
+        val shelf = modifier
+            .then(if (newestFirst) Modifier.tvStaysAtStart(state) else Modifier)
+            .then(if (remembersCard) Modifier.focusRestorer() else Modifier)
+        TvLazyRow(state, contentPadding, horizontalArrangement, shelf, content)
         return
     }
     val density = LocalDensity.current
@@ -60,6 +76,38 @@ internal fun ShelfRow(
         content = content,
     )
 }
+
+/**
+ * On a TV, keeps a row that is at its start there when cards join it before the first one, such as titles that have
+ * just synced. Compose keeps the card that was the first in its place, with the new ones out of sight, and a remote has
+ * no reason to look for them there. The card the remote is on stays where it is, though, also while the remote is in
+ * the rail or on another page, from where it comes back to that card ([tvRememberFocus]). Nothing off a TV.
+ */
+@Composable
+private fun Modifier.tvStaysAtStart(state: LazyListState): Modifier {
+    if (!LocalTvMode.current) return this
+    val memory = LocalTvFocusMemory.current
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(state, memory) {
+        // A row that was scrolled comes back where it was.
+        var stays = state.isAtStart()
+        var card: FocusRequester? = null
+        snapshotFlow {
+            if (focused) card = memory?.last
+            val returns = memory != null && !memory.holdsFocus && card != null && memory.last === card
+            state.isAtStart() to (focused || returns || state.isScrollInProgress)
+        }.collect { (atStart, moved) ->
+            if (atStart || moved) {
+                stays = atStart
+            } else if (stays) {
+                state.requestScrollToItem(0)
+            }
+        }
+    }
+    return onFocusChanged { focused = it.hasFocus }
+}
+
+private fun LazyListState.isAtStart() = firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0
 
 /** Lines cards up at the row's start, except at the row's very end, where that would pull the last card out of view. */
 private class ShelfSnapLayout(

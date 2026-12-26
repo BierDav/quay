@@ -174,7 +174,7 @@ private fun ReviewShelf(reviews: List<TitleReviewDTO>, focusFirst: Boolean, onOp
             runCatching { first.requestFocus() }
         }
     }
-    ShelfRow(contentPadding = gutters(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    ShelfRow(gutters(20.dp), Arrangement.spacedBy(12.dp), remembersCard = true) {
         itemsIndexed(reviews, key = { _, review -> review.id }) { index, review ->
             Surface(
                 onClick = { onOpen(review.id) },

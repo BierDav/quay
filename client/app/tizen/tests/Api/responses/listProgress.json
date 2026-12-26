@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "titleId": "01950000-0000-7000-8000-000000000101",
+      "tmdbId": 603,
+      "positionSeconds": 61,
+      "durationSeconds": 8160.5,
+      "watched": true,
+      "updatedAt": "2026-12-22T10:00:00Z"
+    },
+    {
+      "titleId": "01950000-0000-7000-8000-000000000101",
+      "tmdbId": 1399,
+      "episodeId": "01950000-0000-7000-8000-000000000201",
+      "seasonNumber": 1,
+      "episodeNumber": 2,
+      "positionSeconds": 0,
+      "watched": false,
+      "updatedAt": "2026-12-22T10:00:00.123456Z"
+    }
+  ]
+}

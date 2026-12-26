@@ -82,6 +82,7 @@ import com.powersync.DatabaseDriverFactory
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
@@ -100,6 +101,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -309,7 +314,11 @@ internal fun mockApi(
 
                 path.contains("/v1/catalog/") -> respond(catalog, HttpStatusCode.OK, json)
 
-                path.contains("/v1/preferences/") -> respond("{}", HttpStatusCode.OK, json)
+                path.contains("/v1/preferences/") -> {
+                    val saved = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    val reply = JsonObject(saved + ("titleId" to JsonPrimitive(path.substringAfterLast('/'))))
+                    respond(reply.toString(), HttpStatusCode.OK, json)
+                }
 
                 else -> respond("{}", HttpStatusCode.NotFound, json)
             }
@@ -1959,7 +1968,13 @@ class TvRemoteRenderTest {
             assertEquals(cardBounds, focusedBounds(), "Back gives focus to the card that opened the title")
             assertEquals(0, exits)
 
-            // On Home itself there is nowhere left to go back to: Back leaves the app.
+            // On Home itself Back leads to its top, then to the rail. From there it leaves the app.
+            for (place in listOf("Continue watching", "Home")) {
+                runOnIdle { remote.back() }
+                waitForIdle()
+                waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith(place) }
+                assertEquals(0, exits)
+            }
             runOnIdle { remote.back() }
             waitForIdle()
             assertEquals(1, exits)
@@ -1995,9 +2010,8 @@ class TvRemoteRenderTest {
             }
         }) {
             waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
-            // Left from the hero reaches the rail (its nearest item), and up and down move along it.
+            // Left from the hero reaches the rail on the open page, and up and down move along it.
             press(Key.DirectionLeft)
-            repeat(3) { if (focusedLabel() != "Home") press(Key.DirectionUp) }
             assertEquals("Home", focusedLabel())
             press(Key.DirectionDown)
             assertEquals("Search", focusedLabel())

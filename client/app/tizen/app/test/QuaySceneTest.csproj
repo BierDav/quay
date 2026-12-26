@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ../library without a TV: its C functions called as the TV host calls them, on .NET 6 like the TV's. See Program.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <_TizenHost>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/</_TizenHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Server/**" />
+    <Compile Include="$(_TizenHost)kotlin/SkiaSceneTest/HeadlessGl.cs;$(_TizenHost)kotlin/SkiaSceneTest/Screen.cs;$(_TizenHost)src/QuayTv/Host/TextInput.cs;$(_TizenHost)tests/SceneAbiTest/FakeTextField.cs" LinkBase="Host" />
+    <ProjectReference Include="$(_TizenHost)src/TvScene/TvScene.csproj" />
+  </ItemGroup>
+</Project>

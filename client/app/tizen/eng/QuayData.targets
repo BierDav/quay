@@ -1,0 +1,28 @@
+<Project>
+  <!--
+    Quay's core/api and core/data as .NET compiles them, for Quay.Tizen.ktproj and clrLib/tests: the shared sources, what Gradle
+    generates from them (eng/generate-sources.sh) and the part of core/data for every platform with files (nonWebMain).
+  -->
+  <PropertyGroup>
+    <_QuayAdaptedDir>$(MSBuildThisFileDirectory)../artifacts/adapted/</_QuayAdaptedDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <_QuayDataCommon Include="$(QuayClientDir)core/api/src/commonMain/kotlin/**/*.kt;$(QuayClientDir)core/data/src/commonMain/kotlin/**/*.kt" />
+    <_QuayDataPlatform Include="$(QuayClientDir)core/data/src/nonWebMain/kotlin/**/*.kt" />
+    <!-- Copies with a workaround for a DotKt bug take the place of the originals (eng/adapt-sources.py). -->
+    <_QuayDataAdapted Include="$(_QuayAdaptedDir)shared/core/data/**/*.kt" />
+    <_QuayDataCommon Remove="@(_QuayDataAdapted->'$(QuayClientDir)core/data/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <_QuayDataPlatform Remove="@(_QuayDataAdapted->'$(QuayClientDir)core/data/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <_QuayDataCommon Include="$(_QuayAdaptedDir)shared/core/data/src/commonMain/**/*.kt" />
+    <_QuayDataPlatform Include="$(_QuayAdaptedDir)shared/core/data/src/nonWebMain/**/*.kt" />
+    <!-- The API client. -->
+    <_QuayDataCommon Include="$(_QuayAdaptedDir)openapi/**/*.kt" />
+    <!-- Room's code for QuayDatabase. KSP writes the same for every platform without reflection, and Quay has only WebAssembly of those. -->
+    <_QuayDataPlatform Include="$(QuayClientDir)core/data/build/generated/ksp/wasmJs/wasmJsMain/kotlin/**/*.kt" />
+    <DotKtCommon Include="@(_QuayDataCommon)" />
+    <KotlinCompile Include="@(_QuayDataCommon);@(_QuayDataPlatform)" />
+  </ItemGroup>
+  <Target Name="CheckRoomCode" BeforeTargets="DotKtComputeCompileOptions">
+    <Error Condition="!Exists('$(QuayClientDir)core/data/build/generated/ksp/wasmJs/wasmJsMain/kotlin')" Text="Run eng/generate-sources.sh data first." />
+  </Target>
+</Project>

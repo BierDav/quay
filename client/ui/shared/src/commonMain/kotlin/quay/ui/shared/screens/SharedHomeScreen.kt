@@ -81,6 +81,8 @@ import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.pageItems
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.titleArtworkUrl
+import quay.ui.shared.tv.TvBackToTop
+import quay.ui.shared.tv.pageFocusRoom
 import quay.ui.shared.tv.tvSnapScroll
 
 /** One Continue watching entry: the title, how far along it is, and the next episode to play for shows. */
@@ -434,6 +436,7 @@ private fun HomeScreenBody(
     callbacks: HomeScreenCallbacks,
     modifier: Modifier = Modifier,
 ) {
+    TvBackToTop(listState)
     // Home runs under the rail and the system bars: the hero to every edge, rows scrolling under the rail.
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val page = pagePadding()
@@ -451,7 +454,7 @@ private fun HomeScreenBody(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical),
+            modifier = Modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical, pageFocusRoom()),
             verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = page.calculateBottomPadding() + 24.dp),
         ) {
@@ -588,6 +591,8 @@ private fun ContinueWatchingRow(
         ShelfRow(
             contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            newestFirst = true,
+            remembersCard = true,
         ) {
             items(items, key = { it.title.id.value }) { entry ->
                 ContinueWatchingCard(
