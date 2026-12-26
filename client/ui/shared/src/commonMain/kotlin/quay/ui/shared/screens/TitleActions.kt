@@ -257,30 +257,20 @@ internal class TitlePreferenceWriter(
 internal suspend fun saveTitlePreference(
     platform: QuayPlatformBridge,
     titleId: String,
-    watchlisted: Boolean,
-    watched: Boolean,
-    rating: Int?,
+    preference: TitlePreference,
 ): TitlePreference? = runCatching {
     platform.withApi { api ->
         val response = api.progress.putTitlePreference(
             titleId,
-            PutTitlePreferenceInputBody(watched = watched, watchlisted = watchlisted, rating = rating),
+            PutTitlePreferenceInputBody(
+                watched = preference.watched,
+                watchlisted = preference.watchlisted,
+                rating = preference.rating,
+            ),
         )
         if (response.success) response.body() else null
     }
 }.getOrNull()?.let { TitlePreference(it.watchlisted, it.watched, it.rating?.toInt()) }
-
-internal suspend fun saveTitlePreference(
-    platform: QuayPlatformBridge,
-    titleId: String,
-    preference: TitlePreference,
-): TitlePreference? = saveTitlePreference(
-    platform,
-    titleId,
-    preference.watchlisted,
-    preference.watched,
-    preference.rating,
-)
 
 /** What playing a library title starts: a show's next episode, or the film; null when nothing is playable. */
 internal suspend fun resolveTitlePlayback(store: ProfileSyncStore, titleId: String, name: String): PlaybackRequest? {
