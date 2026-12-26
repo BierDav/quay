@@ -11,16 +11,17 @@ import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import quay.data.db.TitlePreferenceEntity
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.card_mark_watched
@@ -36,66 +37,71 @@ import quay.ui.shared.QuayPlatformBridge
 private const val LIKED = 1
 private const val DISLIKED = -1
 
-/**
- * What the profile set for the title of a page: on its watchlist, watched, liked or disliked. A change shows at once
- * and is saved together with the rest, which the server replaces as a whole; what sync brings back later wins.
- */
+/** Back can close the page while a second choice still waits for the first PUT. The profile owns those writes. */
+@Suppress("CompositionLocalAllowlist")
+val LocalTitlePreferenceScope = staticCompositionLocalOf<CoroutineScope?> { null }
+
+/** A title page shows the latest choice immediately, even while the server is accepting an earlier one. */
 @Stable
 class TitlePreferenceState internal constructor(
-    watchlisted: MutableState<Boolean>,
-    watched: MutableState<Boolean>,
-    rating: MutableState<Int?>,
-    private val save: (TitlePreference) -> Unit,
+    private val titleId: String,
+    initial: TitlePreference?,
+    private val scope: CoroutineScope,
+    private val writer: TitlePreferenceWriter,
 ) {
-    var watchlisted by watchlisted
-        private set
-    var watched by watched
-        private set
-    private var rating by rating
-    val liked get() = rating == LIKED
-    val disliked get() = rating == DISLIKED
+    private var synced = initial
+    private var shown by mutableStateOf(initial ?: TitlePreference())
+    private var pending = 0
 
-    fun toggleWatchlisted() {
-        watchlisted = !watchlisted
-        save()
+    val watchlisted get() = shown.watchlisted
+    val watched get() = shown.watched
+    val liked get() = shown.rating == LIKED
+    val disliked get() = shown.rating == DISLIKED
+
+    fun toggleWatchlisted() = save(shown.copy(watchlisted = !watchlisted))
+
+    fun toggleWatched() = save(shown.copy(watched = !watched))
+
+    fun toggleLiked() = save(shown.copy(rating = if (liked) null else LIKED))
+
+    fun toggleDisliked() = save(shown.copy(rating = if (disliked) null else DISLIKED))
+
+    private fun save(next: TitlePreference) {
+        if (synced == null) return
+        shown = next
+        pending++
+        scope.launch {
+            writer.update(titleId, synced = { synced }) { next }
+            pending--
+            refresh()
+        }
     }
 
-    fun toggleWatched() {
-        watched = !watched
-        save()
+    internal fun reconcile(value: TitlePreference) {
+        synced = value
+        writer.reconcile(mapOf(titleId to value))
+        refresh()
     }
 
-    fun toggleLiked() = rate(if (liked) null else LIKED)
-
-    fun toggleDisliked() = rate(if (disliked) null else DISLIKED)
-
-    private fun rate(value: Int?) {
-        rating = value
-        save()
+    private fun refresh() {
+        if (pending == 0) shown = writer.current(titleId, synced) ?: TitlePreference()
     }
-
-    private fun save() = save(TitlePreference(watchlisted, watched, rating))
 }
 
 /** The [TitlePreferenceState] of [titleId], starting from what is [synced]. */
 @Composable
 fun rememberTitlePreferenceState(
     titleId: String,
-    synced: TitlePreferenceEntity?,
+    synced: TitlePreference?,
     platform: QuayPlatformBridge,
 ): TitlePreferenceState {
-    val scope = rememberCoroutineScope()
-    val watchlisted = synced?.watchlisted == true
-    val watched = synced?.watched == true
-    val rating = synced?.rating?.toInt()
-    val shownWatchlisted = remember(titleId, watchlisted) { mutableStateOf(watchlisted) }
-    val shownWatched = remember(titleId, watched) { mutableStateOf(watched) }
-    val shownRating = remember(titleId, rating) { mutableStateOf(rating) }
-    return remember(platform, shownWatchlisted, shownWatched, shownRating) {
-        TitlePreferenceState(shownWatchlisted, shownWatched, shownRating) {
-            scope.launch { saveTitlePreference(platform, titleId, it) }
-        }
+    val scope = LocalTitlePreferenceScope.current ?: rememberCoroutineScope()
+    val state = remember(titleId, platform, scope) {
+        val writer = TitlePreferenceWriter { id, preference -> saveTitlePreference(platform, id, preference) }
+        TitlePreferenceState(titleId, synced, scope, writer)
     }
+    LaunchedEffect(state, synced) { synced?.let { state.reconcile(it) } }
+    return state
 }
 
 /** A button that shows one of the title's preferences and changes it; [on] while it is set. */

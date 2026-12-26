@@ -2,9 +2,11 @@ package quay.ui.tv
 
 import android.app.Application
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import quay.api.generated.models.TitlePreferenceOutputBody
 import quay.api.generated.models.TitleRatingsOutputBody
 import quay.data.model.EpisodeId
 import quay.data.model.LocalizedText
@@ -33,9 +36,14 @@ import quay.data.model.TitleId
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.rememberPageListState
+import quay.ui.shared.screens.LocalTitlePreferenceScope
+import quay.ui.shared.screens.TitlePreference
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.rememberTitlePreferenceState
 import java.lang.reflect.Proxy
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.resumeWithException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,13 +62,33 @@ class TvTitleButtonsTest {
     private var seasons = 0
     private var openSeason = 1
 
-    /** A host that only counts what is sent to the server, which never answers. */
+    private var delayFirst = false
+    private lateinit var pending: Continuation<*>
+
+    /** The tests press Like and then Dislike. Optionally hold the first response until after Back. */
     private val platform = Proxy.newProxyInstance(
         javaClass.classLoader,
         arrayOf(QuayPlatformBridge::class.java),
-    ) { _, method, _ ->
-        if (method.name == "withApi") saves++
-        null
+    ) { _, method, arguments ->
+        if (method.name != "withApi") return@newProxyInstance null
+        saves++
+        if (delayFirst && saves == 1) {
+            pending = arguments.last() as Continuation<*>
+            COROUTINE_SUSPENDED
+        } else {
+            TitlePreferenceOutputBody(
+                "harbour",
+                watched = false,
+                watchlisted = false,
+                rating = if (saves ==
+                    1
+                ) {
+                    1
+                } else {
+                    -1
+                },
+            )
+        }
     } as QuayPlatformBridge
 
     @BeforeTest
@@ -118,6 +146,24 @@ class TvTitleButtonsTest {
     }
 
     @Test
+    fun `Back while Like is pending still sends the later Dislike`() = runComposeUiTest {
+        delayFirst = true
+        showForRemote { Page() }
+        repeat(BUTTONS.indexOf("Like")) { press(Key.DirectionRight) }
+        press(Key.Enter)
+        press(Key.DirectionRight)
+        press(Key.Enter)
+        focused().assertTextEquals("Disliked")
+        assertEquals(1, saves)
+
+        open = false
+        waitForIdle()
+        pending.resumeWithException(IllegalStateException("First save failed"))
+        waitForIdle()
+        assertEquals(2, saves)
+    }
+
+    @Test
     fun `coming back to the page returns to the button it was left from`() = runComposeUiTest {
         showForRemote { Page() }
         repeat(BUTTONS.indexOf("Watchlist")) { press(Key.DirectionRight) }
@@ -164,13 +210,15 @@ class TvTitleButtonsTest {
     @Composable
     private fun Page() {
         val pages = rememberSaveableStateHolder()
-        if (open) pages.SaveableStateProvider("title") { TitlePage() }
+        CompositionLocalProvider(LocalTitlePreferenceScope provides rememberCoroutineScope()) {
+            if (open) pages.SaveableStateProvider("title") { TitlePage() }
+        }
     }
 
     @Composable
     private fun TitlePage() {
         val keys = remember { PageItemKeys() }
-        val preference = rememberTitlePreferenceState("harbour", synced = null, platform)
+        val preference = rememberTitlePreferenceState("harbour", synced = TitlePreference(), platform)
         TvRowPage(focus, keys, rememberPageListState(keys)) {
             item(key = TITLE_INITIAL_FOCUS) {
                 TvTitleHeader(

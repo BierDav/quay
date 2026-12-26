@@ -55,7 +55,7 @@ public sealed class FakeQuay : IDisposable
     readonly ConcurrentDictionary<string, (bool Autoplay, bool SkipTools)> settingsOf = new();
     readonly ConcurrentQueue<(string Operation, int Status)> failures = new();
     readonly ConcurrentQueue<string> pollAnswers = new();
-    readonly ConcurrentDictionary<WebSocket, bool> sockets = new();
+    readonly ConcurrentDictionary<WebSocket, string> sockets = new();
     int polls, sessionCount, syncTokens;
 
     public string Url { get; }
@@ -269,7 +269,7 @@ public sealed class FakeQuay : IDisposable
         var first = await socket.ReceiveAsync(buffer, stop.Token);
         var token = Encoding.UTF8.GetString(buffer, 0, first.Count);
         await Record(context, "connectSocket");
-        if (first.MessageType != WebSocketMessageType.Text || !sessions.ContainsKey(token))
+        if (first.MessageType != WebSocketMessageType.Text || !sessions.TryGetValue(token, out var profile))
         {
             await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "authentication failed", stop.Token);
             return;
@@ -287,7 +287,7 @@ public sealed class FakeQuay : IDisposable
                 var hello = new JsonObject { ["event"] = "hello", ["data"] = new JsonObject { ["deviceId"] = context.Request.QueryString["id"] } };
                 await socket.SendAsync(Encoding.UTF8.GetBytes(hello.ToJsonString()), WebSocketMessageType.Text, true, stop.Token);
             }
-            sockets[socket] = true;
+            sockets[socket] = profile;
             try
             {
                 while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
@@ -315,6 +315,7 @@ public sealed class FakeQuay : IDisposable
     public string LiveVideo { get; set; }
     public bool ReplayConnectEvents { get; set; }
     public int ConnectedDevices => sockets.Count;
+    public string ConnectedProfiles => string.Join("\n", sockets.Values);
 
     public void SendConnectEvent(string json)
     {
