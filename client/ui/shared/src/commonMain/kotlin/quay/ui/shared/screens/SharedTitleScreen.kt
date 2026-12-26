@@ -35,20 +35,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -135,8 +129,6 @@ import quay.ui.resources.downloads_in_progress
 import quay.ui.resources.hero_episode_code
 import quay.ui.resources.title_choose_season
 import quay.ui.resources.title_continue_watching
-import quay.ui.resources.title_dislike
-import quay.ui.resources.title_disliked
 import quay.ui.resources.title_download
 import quay.ui.resources.title_download_episode
 import quay.ui.resources.title_downloads_on
@@ -144,8 +136,6 @@ import quay.ui.resources.title_episode
 import quay.ui.resources.title_genres
 import quay.ui.resources.title_keep_next
 import quay.ui.resources.title_less
-import quay.ui.resources.title_like
-import quay.ui.resources.title_liked
 import quay.ui.resources.title_minutes
 import quay.ui.resources.title_more
 import quay.ui.resources.title_more_like_this
@@ -160,8 +150,6 @@ import quay.ui.resources.title_status
 import quay.ui.resources.title_trailer
 import quay.ui.resources.title_watch_now
 import quay.ui.resources.title_watched
-import quay.ui.resources.title_watchlist
-import quay.ui.resources.title_watchlisted
 import quay.ui.shared.ArtworkImage
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -451,6 +439,7 @@ fun SharedTitleScreen(
         { launchTrailer(platform, titleId, name, artwork?.year, trailer) }
     }
 
+    val preference = rememberTitlePreferenceState(titleId, syncedPref, platform)
     val seasonCount = remember(episodes) { episodes.map { it.seasonNumber }.distinct().size }
     val summaryHeader: @Composable (Boolean) -> Unit = { wide ->
         TitleSummaryHeader(
@@ -469,9 +458,7 @@ fun SharedTitleScreen(
             ),
             watchNow = watchNow,
             processing = processing[null].takeIf { artwork?.kind == TitleKind.MOVIE },
-            watchlisted = syncedPref?.watchlisted == true,
-            watched = syncedPref?.watched == true,
-            rating = syncedPref?.rating?.toInt(),
+            preference = preference,
             downloadAvailable = platform.supportsDownloads && (downloads.videoIds.isNotEmpty() || downloads.enabled),
             downloadEnabled = downloads.enabled,
             downloadProgress = downloads.overallProgress,
@@ -484,9 +471,6 @@ fun SharedTitleScreen(
                 } else {
                     downloads.toggleMovie()
                 }
-            },
-            onUpdatePreference = { wl, wd, rt ->
-                scope.launch { saveTitlePreference(platform, titleId, wl, wd, rt) }
             },
         )
     }
@@ -644,7 +628,7 @@ fun SharedTitleScreen(
 
 /** The title's Rotten Tomatoes score and age rating, once the server answered; null while loading or failed. */
 @Composable
-private fun rememberTitleRatings(titleId: String, platform: QuayPlatformBridge): TitleRatingsOutputBody? {
+fun rememberTitleRatings(titleId: String, platform: QuayPlatformBridge): TitleRatingsOutputBody? {
     var ratings by remember(titleId) { mutableStateOf<TitleRatingsOutputBody?>(null) }
     val language = tmdbLanguageTag()
     LaunchedEffect(titleId, language) {
@@ -783,9 +767,7 @@ private fun TitleSummaryHeader(
     watchNowLabel: String,
     watchNow: Pair<String, () -> Unit>?,
     processing: VideoProcessing?,
-    watchlisted: Boolean,
-    watched: Boolean,
-    rating: Int?,
+    preference: TitlePreferenceState,
     downloadAvailable: Boolean,
     downloadEnabled: Boolean,
     downloadProgress: Float?,
@@ -794,7 +776,6 @@ private fun TitleSummaryHeader(
     wide: Boolean,
     onOpenTrailer: (() -> Unit)?,
     onToggleDownload: () -> Unit,
-    onUpdatePreference: (Boolean, Boolean, Int?) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val alignment = if (wide) Alignment.Start else Alignment.CenterHorizontally
@@ -857,15 +838,12 @@ private fun TitleSummaryHeader(
         }
         ActionIconRow(
             first = firstAction,
-            watchlisted = watchlisted,
-            watched = watched,
-            rating = rating,
+            preference = preference,
             downloadAvailable = downloadAvailable,
             downloadEnabled = downloadEnabled,
             downloadProgress = downloadProgress,
             keepNext = keepNext,
             onToggleDownload = onToggleDownload,
-            onUpdate = onUpdatePreference,
             arrangement = if (wide) Arrangement.spacedBy(16.dp) else Arrangement.SpaceEvenly,
         )
     }
@@ -902,53 +880,30 @@ private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress:
 @Composable
 private fun ActionIconRow(
     first: FocusRequester,
-    watchlisted: Boolean,
-    watched: Boolean,
-    rating: Int?,
+    preference: TitlePreferenceState,
     downloadAvailable: Boolean,
     downloadEnabled: Boolean,
     downloadProgress: Float?,
     keepNext: Boolean?,
     onToggleDownload: () -> Unit,
-    onUpdate: (Boolean, Boolean, Int?) -> Unit,
     arrangement: Arrangement.Horizontal,
 ) {
-    var localWatchlisted by remember(watchlisted) { mutableStateOf(watchlisted) }
-    var localRating by remember(rating) { mutableStateOf(rating) }
-    val liked = localRating == 1
-    val disliked = localRating == -1
+    val watchlist = preference.watchlistButton()
+    val like = preference.likeButton()
+    val dislike = preference.dislikeButton()
     Row(
         modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(vertical = 8.dp).tvRow(),
         horizontalArrangement = arrangement,
     ) {
         ActionIconButton(
-            icon = if (localWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-            label = quayString(if (localWatchlisted) Res.string.title_watchlisted else Res.string.title_watchlist),
-            onClick = {
-                localWatchlisted = !localWatchlisted
-                onUpdate(localWatchlisted, watched, localRating)
-            },
+            watchlist.icon,
+            watchlist.label,
+            watchlist.onClick,
             modifier = Modifier.focusRequester(first),
         )
         if (downloadAvailable) DownloadActionButton(downloadEnabled, downloadProgress, keepNext, onToggleDownload)
-        ActionIconButton(
-            icon = if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-            label = quayString(if (liked) Res.string.title_liked else Res.string.title_like),
-            active = liked,
-            onClick = {
-                localRating = if (liked) null else 1
-                onUpdate(localWatchlisted, watched, localRating)
-            },
-        )
-        ActionIconButton(
-            icon = if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
-            label = quayString(if (disliked) Res.string.title_disliked else Res.string.title_dislike),
-            active = disliked,
-            onClick = {
-                localRating = if (disliked) null else -1
-                onUpdate(localWatchlisted, watched, localRating)
-            },
-        )
+        ActionIconButton(like.icon, like.label, like.onClick, active = like.on)
+        ActionIconButton(dislike.icon, dislike.label, dislike.onClick, active = dislike.on)
     }
 }
 
