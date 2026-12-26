@@ -96,6 +96,10 @@ class TvPlayerDock(
 @Suppress("CompositionLocalAllowlist") // The app's shell leaves Back to the player around it while that plays docked.
 internal val LocalTvPlayerDock = staticCompositionLocalOf<TvPlayerDock?> { null }
 
+/** A preview must leave the decoder and audio to the player even while it plays in a corner. */
+@Composable
+fun tvPlayerOpen(): Boolean = LocalTvPlayerDock.current?.title != null
+
 /**
  * The TV app's [content] with [dock]'s [player] over it: full screen, where the player has the remote, or docked in the
  * bottom corner, where it never takes focus and the remote moves through [content] as if it weren't there. While it is

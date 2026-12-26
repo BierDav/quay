@@ -18,6 +18,7 @@ on:
       - "client/app/tizen/**"
       - "client/core/api/**"
       - "client/core/data/**"
+      - "client/core/player/src/jvmMain/kotlin/quay/player/PreviewPlayer.kt"
       - "client/ui/shared/src/commonMain/kotlin/quay/ui/shared/pairing/TvPairing.kt"
       - "client/ui/tv/src/main/**"
       - ".github/workflows/tizen-dotnet.yml"
