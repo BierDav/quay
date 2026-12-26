@@ -759,7 +759,10 @@ dotnet build tests/Api -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackag
 dotnet artifacts/api/ApiTests.dll && eng/check-contract.py artifacts/api/requests.jsonl
 ```
 
-After `fetch-ports.py` finds newer packages, build once with `--force`: NuGet otherwise keeps the versions it had.
+The TV build takes Coil, Okio, Koin, Haze and MaterialKolor from the
+[Quay package archive](https://github.com/BierDav/dotktx.compose.tizen/releases/tag/ci-clr-quay-packages).
+It uses Ktor build 24 for IPv6 support. When updating the releases in `eng/fetch-ports.py`, build once with
+`--force` so NuGet resolves the new versions.
 
 `.github/workflows/tizen-dotnet.yml` (push to `main` or `t3/tizen-dotnet`, `workflow_dispatch`) does the same on Linux and macOS,
 and all test programs must pass. Another job compiles Quay with `QuayModules=data`, `core` and `all`. The pages' pictures are in the
