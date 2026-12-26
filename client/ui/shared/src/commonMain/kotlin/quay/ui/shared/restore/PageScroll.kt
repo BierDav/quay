@@ -85,6 +85,12 @@ class PageItemKeys {
     internal var keys: List<String?> by mutableStateOf(emptyList())
 
     internal fun indexOf(key: String): Int? = keys.indexOf(key).takeIf { it >= 0 }
+
+    /** Where the row is that holds [item], a key that starts with its row's: "library:7" is in "library". */
+    fun rowOf(item: String): Int? {
+        val saved = scrollKeyOf(item) ?: return null
+        return keys.indexOfFirst { it != null && (saved == it || saved.startsWith("$it:")) }.takeIf { it >= 0 }
+    }
 }
 
 /** Builds the list's items with [content], noting their keys in [keys] for [rememberPageListState]. */

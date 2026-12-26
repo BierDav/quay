@@ -17,6 +17,7 @@ on:
       - "client/app/tizen/**"
       - "client/core/*/src/commonMain/**"
       - "client/core/*/src/nonWebMain/**"
+      - "client/core/player/src/jvmMain/kotlin/quay/player/PreviewPlayer.kt"
       - "client/ui/*/src/commonMain/**"
       - "client/ui/tv/src/main/**"
       - ".github/workflows/tizen-app.yml"

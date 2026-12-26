@@ -3,6 +3,7 @@ package quay.ui.tv
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,10 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
@@ -29,10 +30,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
@@ -40,6 +45,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
+import quay.api.generated.models.TitleRatingsOutputBody
 import quay.data.db.WatchProgress
 import quay.data.model.EpisodeId
 import quay.data.model.MediaQuality
@@ -51,20 +57,31 @@ import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.screens.MediaBadges
+import quay.ui.shared.screens.TitlePreferenceButton
+import quay.ui.shared.screens.TitlePreferenceState
+import quay.ui.shared.screens.TitleRatingsRow
 import quay.ui.shared.screens.TitleScreenData
+import quay.ui.shared.screens.ageRatingText
 import quay.ui.shared.screens.contentLanguage
+import quay.ui.shared.screens.dislikeButton
 import quay.ui.shared.screens.episodeCode
 import quay.ui.shared.screens.episodeReleaseLabel
 import quay.ui.shared.screens.importCatalogItem
 import quay.ui.shared.screens.launchTrailer
+import quay.ui.shared.screens.likeButton
 import quay.ui.shared.screens.processingText
+import quay.ui.shared.screens.rememberTitlePreferenceState
+import quay.ui.shared.screens.rememberTitleRatings
 import quay.ui.shared.screens.rememberTitleReviews
 import quay.ui.shared.screens.rememberTitleScreenData
 import quay.ui.shared.screens.rememberTitleTrailer
 import quay.ui.shared.screens.resolveNextEpisode
+import quay.ui.shared.screens.watchedButton
+import quay.ui.shared.screens.watchlistButton
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.tvShowWhole
@@ -75,7 +92,7 @@ internal const val TITLE_INITIAL_FOCUS = "title-play"
  * The main button of a title page: what it says, how far along it is, and what it plays; [note] says what else is
  * going on, such as a replacement video still processing.
  */
-private data class TitleAction(
+internal data class TitleAction(
     val label: String,
     val progress: Float?,
     val play: (() -> Unit)?,
@@ -113,6 +130,8 @@ internal fun TvTitleScreen(
         resolveNextEpisode(data.episodes, episodeProgress)
     }
     var recommendations by remember(titleId) { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
+    val ratings = rememberTitleRatings(titleId, platform)
+    val preference = rememberTitlePreferenceState(titleId, data.syncedPref, platform)
     val reviews = rememberTitleReviews(titleId, platform)
     LaunchedEffect(titleId, show) {
         if (show) runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
@@ -135,7 +154,9 @@ internal fun TvTitleScreen(
     }
 
     // Scrolled back to where it was in the last run; focus follows to the item that had it.
-    val listState = rememberPageListState()
+    // Rows by key: the episodes and the titles like it load in later, above and below the row it was at.
+    val itemKeys = remember { PageItemKeys() }
+    val listState = rememberPageListState(itemKeys)
     // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
     val scrolled by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 160 }
@@ -151,13 +172,8 @@ internal fun TvTitleScreen(
             modifier = Modifier.fillMaxSize(),
         )
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(background))
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = TvSafeVertical),
-        ) {
-            item(key = "header") {
+        TvRowPage(focus, itemKeys, listState) {
+            item(key = TITLE_INITIAL_FOCUS) {
                 TvTitleHeader(
                     name = name,
                     logoPath = summary?.logo?.resolve(language)?.takeIf { it.isNotBlank() },
@@ -165,10 +181,12 @@ internal fun TvTitleScreen(
                         summary?.year?.toString(),
                         data.title?.runtimeMinutes?.takeIf { !show && it > 0 }?.let { "$it min" },
                     ) + data.title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }.take(3),
+                    ratings = ratings,
                     quality = data.quality,
                     overview = data.title?.overview?.resolve(language).orEmpty(),
                     action = action,
                     onOpenTrailer = openTrailer,
+                    preference = preference,
                     focus = focus,
                 )
             }
@@ -247,75 +265,132 @@ private fun TitleAction.orProcessing(processing: VideoProcessing?): TitleAction 
 }
 
 @Composable
-private fun TvTitleHeader(
+internal fun TvTitleHeader(
     name: String,
     logoPath: String?,
     metadata: List<String>,
+    ratings: TitleRatingsOutputBody?,
     quality: MediaQuality,
     overview: String,
     action: TitleAction,
     onOpenTrailer: (() -> Unit)?,
+    preference: TitlePreferenceState,
     focus: TvFocusMemory,
     modifier: Modifier = Modifier,
 ) {
-    // Back up on the button, the whole header shows again, from the logo down, not just the button.
+    // Back up on a button, the whole header shows again, from the logo down, not just the button.
     Column(
-        modifier = modifier
-            .tvShowWhole()
-            .padding(start = TvSafeHorizontal, end = TvSafeHorizontal, top = 72.dp)
-            .widthIn(max = 520.dp),
+        modifier = modifier.tvShowWhole().padding(top = 72.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TvTitleLogo(logoPath = logoPath, name = name)
-        if (metadata.isNotEmpty()) {
+        Column(
+            modifier = Modifier.padding(horizontal = TvSafeHorizontal).widthIn(max = 520.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TvTitleLogo(logoPath = logoPath, name = name)
+            TitleRatingsRow(
+                rottenTomatoes = ratings?.rottenTomatoes,
+                ageRating = ratings?.let { ageRatingText(it.minimumAge, it.ageRating) },
+                details = metadata.joinToString(" · "),
+                textColor = MaterialTheme.colorScheme.onSurface,
+                secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                textStyle = MaterialTheme.typography.labelLarge,
+                ageStyle = MaterialTheme.typography.labelMedium,
+            )
+            MediaBadges(
+                quality = quality,
+                textColor = MaterialTheme.colorScheme.onSurface,
+                textStyle = MaterialTheme.typography.labelMedium,
+            )
+            if (overview.isNotBlank()) {
+                Text(
+                    overview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        TvTitleButtons(action, onOpenTrailer, preference, focus)
+        action.progress?.let { TvProgressBar(it, Modifier.padding(horizontal = TvSafeHorizontal).width(220.dp)) }
+        action.note?.let {
             Text(
-                metadata.joinToString(" · "),
+                it,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = TvSafeHorizontal),
             )
-        }
-        MediaBadges(
-            quality = quality,
-            textColor = MaterialTheme.colorScheme.onSurface,
-            textStyle = MaterialTheme.typography.labelMedium,
-        )
-        if (overview.isNotBlank()) {
-            Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        }
-        Row(
-            modifier = Modifier.focusRestorer().focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // A button that does nothing still keeps focus on this page while the title loads.
-            TvButton(
-                onClick = { action.play?.invoke() },
-                modifier = Modifier.restorableFocus(focus, TITLE_INITIAL_FOCUS),
-                contentPadding = TvButtonWithIconPadding,
-            ) {
-                if (action.play != null) Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
-                Text(action.label, Modifier.padding(start = 8.dp))
-            }
-            onOpenTrailer?.let {
-                TvButton(
-                    onClick = it,
-                    outlined = true,
-                    modifier = Modifier.restorableFocus(focus, "title-trailer"),
-                    contentPadding = TvButtonWithIconPadding,
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
-                    Text(quayString(Res.string.title_trailer), Modifier.padding(start = 8.dp))
-                }
-            }
-        }
-        action.progress?.let { TvProgressBar(it, Modifier.width(220.dp)) }
-        action.note?.let {
-            Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
+/**
+ * The page's buttons: Play, the trailer, and what the profile can set for the title. A row too long for the screen
+ * scrolls to the focused one. Coming up from the rows below, focus returns to the button it left, not to whichever
+ * happens to be above the card.
+ */
 @Composable
-private fun TvSeasonEpisodes(
+private fun TvTitleButtons(
+    action: TitleAction,
+    onOpenTrailer: (() -> Unit)?,
+    preference: TitlePreferenceState,
+    focus: TvFocusMemory,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = TvSafeHorizontal)
+            // Inside the scroll, which is a focus group too and would be what gets remembered.
+            .focusRestorer()
+            .focusGroup(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // A button that does nothing still keeps focus on this page while the title loads.
+        TvButton(
+            onClick = { action.play?.invoke() },
+            modifier = Modifier.restorableFocus(focus, TITLE_INITIAL_FOCUS),
+            contentPadding = TvButtonWithIconPadding,
+        ) {
+            if (action.play != null) Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
+            Text(action.label, Modifier.padding(start = 8.dp))
+        }
+        onOpenTrailer?.let {
+            TvTitleButton(
+                Icons.Rounded.PlayArrow,
+                quayString(Res.string.title_trailer),
+                it,
+                Modifier.restorableFocus(focus, "title-trailer"),
+            )
+        }
+        TvPreferenceButton(preference.watchlistButton(), Modifier.restorableFocus(focus, "title-watchlist"))
+        TvPreferenceButton(preference.likeButton(), Modifier.restorableFocus(focus, "title-like"))
+        TvPreferenceButton(preference.dislikeButton(), Modifier.restorableFocus(focus, "title-dislike"))
+        TvPreferenceButton(preference.watchedButton(), Modifier.restorableFocus(focus, "title-watched"))
+    }
+}
+
+/** A preference's button, filled while it is set, as the open season's is. */
+@Composable
+private fun TvPreferenceButton(button: TitlePreferenceButton, modifier: Modifier = Modifier) =
+    TvTitleButton(button.icon, button.label, button.onClick, modifier, outlined = !button.on)
+
+@Composable
+private fun TvTitleButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    outlined: Boolean = true,
+) {
+    TvButton(onClick, modifier, outlined, TvButtonWithIconPadding) {
+        Icon(icon, contentDescription = null, Modifier.size(20.dp))
+        Text(label, Modifier.padding(start = 8.dp))
+    }
+}
+
+@Composable
+internal fun TvSeasonEpisodes(
     titleId: String,
     data: TitleScreenData,
     nextEpisode: ShowEpisode?,
@@ -340,9 +415,16 @@ private fun TvSeasonEpisodes(
             val seasonKeys = remember(seasons) { seasons.keys.map { "season:$it" } }
             // A season picked off screen takes focus again after a restart, as an episode does ([TvShelf]).
             ScrollToRestoredFocus(focus, seasonState, seasonKeys)
+            // Focusing a season opens it, so the remote enters the row at the open one, not at the nearest.
+            val openSeason = remember { FocusRequester() }
+            LaunchedEffect(season) {
+                val index = seasons.keys.indexOf(season)
+                withFrameNanos {}
+                if (seasonState.layoutInfo.visibleItemsInfo.none { it.index == index }) seasonState.scrollToItem(index)
+            }
             LazyRow(
                 state = seasonState,
-                modifier = Modifier.fillMaxWidth().focusRestorer(),
+                modifier = Modifier.fillMaxWidth().focusRestorer(openSeason),
                 contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -352,6 +434,7 @@ private fun TvSeasonEpisodes(
                         // Like a TV tab row, focusing a season shows its episodes.
                         onClick = { selected = number },
                         modifier = Modifier
+                            .then(if (number == season) Modifier.focusRequester(openSeason) else Modifier)
                             .restorableFocus(focus, "season:$number")
                             .onFocusChanged { if (it.isFocused) selected = number },
                     ) { Text("Season $number") }
