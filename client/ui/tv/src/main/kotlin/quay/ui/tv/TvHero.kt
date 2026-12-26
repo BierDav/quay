@@ -48,6 +48,7 @@ import quay.player.PreviewPlayerSurface
 import quay.ui.shared.screens.TitleLogoImage
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tmdbLogoUrl
+import quay.ui.shared.tv.tvPlayerOpen
 
 internal val TV_HERO_HEIGHT = 380.dp
 
@@ -108,7 +109,7 @@ internal fun TvHeroCarousel(
             TvBackdrop(tmdbArtworkUrl(shown.backdrop, "w1280"), Modifier.fillMaxSize()) {
                 TvHeroPreview(
                     shown,
-                    active = resumed && visible && shown == item,
+                    active = resumed && visible && shown == item && !tvPlayerOpen(),
                     previewStream,
                     Modifier.fillMaxSize(),
                 )

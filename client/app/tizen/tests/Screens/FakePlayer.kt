@@ -33,6 +33,10 @@ internal class FakePlayer : SceneHost {
         private set
     var playing = false
         private set
+    var volume = 1f
+        private set
+    var cropped = false
+        private set
 
     /** Fails every stream with surround sound, as a TV without a decoder for it. */
     var stereoOnly = false
@@ -84,6 +88,7 @@ internal class FakePlayer : SceneHost {
             }
             6 -> audio = command.track
             7 -> subtitle = command.track
+            8 -> volume = command.value
         }
     }
 
@@ -132,6 +137,7 @@ internal class FakePlayer : SceneHost {
 
     override fun videoRect(mode: Int, x: Int, y: Int, width: Int, height: Int) {
         place = if (mode == 2) "" else "$x $y $width $height"
+        cropped = mode == 3
     }
 
     override fun log(level: Int, message: String) = println("      log $level: $message")

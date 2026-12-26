@@ -93,6 +93,7 @@ import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvInitialFocus
 import quay.ui.shared.tv.tvPageTop
+import quay.ui.shared.tv.tvPlayerOpen
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -265,7 +266,7 @@ internal fun HeroPager(
                 item = item,
                 watch = rememberHeroWatch(store, item),
                 offset = offset,
-                active = visible && pagerState.settledPage == page && !pagerState.isScrollInProgress,
+                active = visible && pagerState.canPreview(page),
                 leading = pagerState.settledPage == page,
                 onShow = { pagerState.currentPage == page },
                 wideLayout = wideLayout,
@@ -365,6 +366,9 @@ private class WheelGesture(private val step: Float, private val threshold: Float
         return 0
     }
 }
+
+@Composable
+private fun PagerState.canPreview(page: Int): Boolean = settledPage == page && !isScrollInProgress && !tvPlayerOpen()
 
 /** How far a wheel or touchpad must move the hero sideways to turn a page: a notch on any platform's wheel. */
 private val WheelTurn = 3.dp

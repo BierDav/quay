@@ -81,8 +81,10 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("a4-home")
     }
     page(tv, "Android TV: Home's rows, the hero's slides and the sidebar", null) {
+        tv.checkPreview(muted = false)
         tv.press(Key.DirectionRight)
         tv.waitForText("Serie")
+        tv.waitFor("preview released on the next slide") { !tv.player.isOpen }
         tv.press(Key.DirectionLeft)
         tv.press(Key.DirectionDown)
         tv.picture("a5-continue-watching")
@@ -101,7 +103,14 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.press(Key.Enter)
         tv.waitForText("A hacker learns the truth.")
         tv.waitFor("focus on Play") { "Play" in tv.focused() }
+        tv.waitFor("the film's ratings") { "83%" in tv.texts() && "16+" in tv.texts() }
         tv.picture("a8-film")
+        for (label in listOf("Trailer", "Watchlist", "Like", "Dislike", "Mark as watched")) {
+            tv.press(Key.DirectionRight)
+            tv.waitFor("focus on $label") { label in tv.focused() }
+        }
+        tv.picture("a8-actions")
+        tv.goTo("Play", listOf(Key.DirectionLeft))
         tv.goTo("Noel Winter", down)
         tv.picture("a9-reviews")
         tv.press(Key.Enter)
@@ -162,8 +171,13 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitForText("A hacker learns the truth.")
         tv.waitFor("focus on the page's button") { "Play" in tv.focused() || "Resume" in tv.focused() }
         tv.picture("a12-docked")
+        val opened = player.opened
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
+        // Longer than the delay before Home would open its own video.
+        tv.frames(1_500 / FRAME_MS)
+        expect(opened, player.opened, "Home left the docked film alone")
+        check(player.playing && !player.cropped)
         tv.back()
         tv.waitFor("full screen") { tv.isHole(50, 50) && "Video" in tv.focused() }
         tv.media("XF86AudioStop")
@@ -251,8 +265,11 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         fun command(action: String, fields: String = "") {
             server.SendConnectEvent("""{"event":"command","data":{"id":"test-$action","from":"phone","action":"$action"$fields}}""")
         }
+        tv.waitFor("preview on Home") { tv.player.playing && tv.player.cropped }
         command("play", ""","media":$media,"positionSeconds":12.5""")
-        tv.waitFor("phone started playback") { tv.player.playing && tv.player.positionMs >= 12_500 }
+        tv.waitFor("phone replaced the preview") {
+            tv.player.playing && !tv.player.cropped && tv.player.positionMs in 12_500L..30_000L
+        }
         tv.waitFor("reported playing video with duration") { server.ReportedPlayback(video, false) }
         expect("/v1/connect/devices/$device/playback", server.LastPath("reportConnectPlayback"), "report device")
         command("pause")

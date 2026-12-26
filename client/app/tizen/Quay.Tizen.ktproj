@@ -46,6 +46,8 @@
     <KotlinCompile Condition="'$(QuayModules)' != 'all'" Include="clrMain/kotlin/quay/data/**/*.kt;clrMain/kotlin/quay/tizen/auth/**/*.kt;clrMain/kotlin/quay/tizen/telemetry/**/*.kt" />
     <KotlinCompile Condition="'$(QuayModules)' == 'core'" Include="clrMain/kotlin/quay/player/**/*.kt;clrMain/kotlin/quay/ui/i18n/**/*.kt" />
     <KotlinCompile Include="@(DotKtCommon)" />
+    <!-- Nucleus drives the Home preview on desktop and on Samsung. Each supplies its own video surface. -->
+    <KotlinCompile Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/player/src/jvmMain/kotlin/quay/player/PreviewPlayer.kt" />
     <!-- Android TV's own screens, as its app compiles them. Not common: what they take from Android is clrLib/TvMaterial and clrMain/kotlin/androidx here. -->
     <KotlinCompile Condition="'$(QuayModules)' == 'all'" Include="$(QuayClientDir)ui/tv/src/main/kotlin/**/*.kt" />
     <_QuayTvAdapted Condition="'$(QuayModules)' == 'all'" Include="artifacts/adapted/shared/ui/tv/**/*.kt" />

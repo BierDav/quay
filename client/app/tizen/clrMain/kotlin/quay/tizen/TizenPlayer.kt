@@ -22,6 +22,7 @@ import quay.data.download.masterAddress
 import quay.data.model.TitleId
 import quay.data.model.Track
 import quay.data.sync.ProfileSyncStore
+import quay.player.inOneCodec
 import quay.tizen.auth.TizenAuth
 import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.FullscreenTransition
@@ -67,12 +68,6 @@ class SurroundSound {
         if (has && error is VideoPlayerError.CodecError && !error.message.contains("Video")) works = false else stereo = videoId
     }
 }
-
-/**
- * The stream at [url], in one kind of picture: HEVC where the film has it, or else what it has. The server's list may mix HEVC with
- * H.264 for slow connections. The TV's player changes to such a picture, but the old one stands still while the sound plays on.
- */
-private fun inOneCodec(url: String): String = url + (if ('?' in url) "&" else "?") + "video=hevc"
 
 /** A separate HTTP client keeps Quay credentials out of requests to YouTube. Screens supplies a local fake. */
 val LocalTrailerResolver = staticCompositionLocalOf { YouTubeStreamResolver() }

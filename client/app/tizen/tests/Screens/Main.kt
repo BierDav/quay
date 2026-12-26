@@ -297,9 +297,9 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
      * A test that failed may have left the player open, which would keep the remote's keys from this test too.
      */
     fun open(page: String) {
-        if (failed > 0 && player.isOpen) {
+        if (failed > 0 && player.isOpen && !player.cropped) {
             media("XF86AudioStop")
-            waitFor("closed player after a failed test") { !player.isOpen }
+            waitFor("closed player after a failed test") { !player.isOpen || player.cropped }
         }
         press(if (page == "Account") "Home" else "Account")
         press(page)
@@ -416,11 +416,13 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         // Only the desktop layout has arrows beside the first picture's dots. A phone's would be far too large on a TV.
         tv.waitFor("desktop layout") { "Next featured title" in tv.icons() }
         tv.picture("8-home")
+        tv.checkPreview(muted = true)
     }
     page(tv, "a title opens before it has synced, and Back returns", "Home") {
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitFor("focus on Back") { tv.focused() == "Back" }
+        tv.waitFor("preview released behind the page") { !tv.player.isOpen }
         tv.picture("20-not-synced")
         tv.back()
         tv.waitFor("focus on Home's page") { tv.focused() != "Back" }
@@ -596,6 +598,19 @@ private const val STEREO = "$FILM?video=hevc"
 private const val SURROUND = "$FILM?surround=only&video=hevc"
 private val full get() = "0 0 $width $height"
 
+/** The first slide starts two minutes into the film. The host gives it a clipped rectangle of its own. */
+internal fun Tv.checkPreview(muted: Boolean) {
+    waitFor("Home preview at its start position") {
+        player.playing && player.positionMs >= 120_000L && player.cropped && player.place != full
+    }
+    expect("open $STEREO", player.asked.last { it.startsWith("open ") }, "preview stream")
+    expect(if (muted) 0f else 1f, player.volume, "preview volume")
+    val count = player.opened
+    player.playedTo(146_000L)
+    waitFor("preview loops back to the clip") { player.positionMs in 120_000L..124_000L }
+    expect(count, player.opened, "same stream after looping")
+}
+
 /** Start from the series' Trailer button, dock, restore, then close and return to the same button. */
 internal fun Tv.playTrailer(server: FakeQuay) {
     opened.clear()
@@ -655,7 +670,7 @@ private fun playing(tv: Tv) {
     page(tv, "a film plays, and its picture shows through the app", null) {
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
-        check(player.asked.first() == "open $SURROUND") { "asked: ${player.asked}" }
+        check(player.asked.last { it.startsWith("open ") } == "open $SURROUND") { "asked: ${player.asked}" }
         expect(full, player.place, "the video's place")
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
     }
@@ -729,8 +744,11 @@ private fun playing(tv: Tv) {
     }
     page(tv, "Stop closes the player, and the film goes on from there", null) {
         val stopped = player.positionMs
+        val commands = player.asked.size
         tv.media("XF86AudioStop")
-        tv.waitFor("closed player") { !player.isOpen && player.place == "" }
+        // Home can already be playing its own preview by the time the key returns.
+        tv.waitFor("closed film") { "close" in player.asked.drop(commands) }
+        tv.checkPreview(muted = true)
         openFilmAgain(tv)
         tv.press(Key.Enter)
         tv.waitFor("film where it was") { player.playing && player.positionMs > stopped - 10_000 }
