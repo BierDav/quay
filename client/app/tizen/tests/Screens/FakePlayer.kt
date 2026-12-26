@@ -27,7 +27,15 @@ internal class FakePlayer : SceneHost {
         private set
     var positionMs = 0L
         private set
+    var openPosition = 0L
+        private set
+    var openHeaders: String? = null
+        private set
     var playing = false
+        private set
+    var volume = 1f
+        private set
+    var cropped = false
         private set
 
     /** Fails every stream with surround sound, as a TV without a decoder for it. */
@@ -49,6 +57,8 @@ internal class FakePlayer : SceneHost {
         this.command = command.commandId
         when (command.type) {
             1 -> {
+                openPosition = command.positionMs
+                openHeaders = command.headers
                 asked += "open ${command.url}"
                 request = command.requestId
                 positionMs = command.positionMs
@@ -78,6 +88,7 @@ internal class FakePlayer : SceneHost {
             }
             6 -> audio = command.track
             7 -> subtitle = command.track
+            8 -> volume = command.value
         }
     }
 
@@ -126,6 +137,7 @@ internal class FakePlayer : SceneHost {
 
     override fun videoRect(mode: Int, x: Int, y: Int, width: Int, height: Int) {
         place = if (mode == 2) "" else "$x $y $width $height"
+        cropped = mode == 3
     }
 
     override fun log(level: Int, message: String) = println("      log $level: $message")

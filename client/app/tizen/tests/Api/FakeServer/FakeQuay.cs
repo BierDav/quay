@@ -42,6 +42,7 @@ public sealed class FakeQuay : IDisposable
         ("GET", "/v1/progress", "listProgress", false),
         ("PUT", "/v1/progress", "putProgress", false),
         ("POST", "/v1/sync/upload", "uploadSyncTransaction", false),
+        ("PUT", "/v1/connect/devices/{deviceId}/playback", "reportConnectPlayback", false),
         ("POST", "/v1/connect/devices/{deviceId}/commands", "sendConnectCommand", false),
     ];
 
@@ -54,10 +55,16 @@ public sealed class FakeQuay : IDisposable
     readonly ConcurrentDictionary<string, (bool Autoplay, bool SkipTools)> settingsOf = new();
     readonly ConcurrentQueue<(string Operation, int Status)> failures = new();
     readonly ConcurrentQueue<string> pollAnswers = new();
-    readonly ConcurrentDictionary<WebSocket, bool> sockets = new();
+    readonly ConcurrentDictionary<WebSocket, string> sockets = new();
     int polls, sessionCount, syncTokens;
 
     public string Url { get; }
+
+    public volatile bool ProgressiveTrailer;
+    public volatile bool RefuseTrailer;
+    // A retry can begin while the test is still inspecting the error card. Keep the
+    // fallback refused for that entire attempt, even if the test enables HLS meanwhile.
+    volatile bool refusedPrimary;
 
     public FakeQuay(string responses, string recordFile)
     {
@@ -153,6 +160,11 @@ public sealed class FakeQuay : IDisposable
     async Task Handle(HttpListenerContext context)
     {
         var path = context.Request.Url!.AbsolutePath;
+        if (path == "/sw.js_data" || path == "/youtubei/v1/player")
+        {
+            await Trailer(context, path);
+            return;
+        }
         if (path == "/v1/connect/socket") { await Socket(context); return; }
         if (Picture != null && path.StartsWith("/images/")) { await Reply(context, 200, Picture, "image/png"); return; }
 
@@ -218,6 +230,12 @@ public sealed class FakeQuay : IDisposable
                 if (Sync != null) TestLibrary.Profile(Sync, user, kept.Autoplay, kept.SkipTools);
                 await Reply(context, 204, null);
                 break;
+            case "startPlayback" when LiveVideo != null && path == $"/v1/videos/{LiveVideo}/playback":
+                var live = JsonNode.Parse(Response("startPlayback"))!.AsObject();
+                live["live"] = true;
+                await Reply(context, 200, live.ToJsonString());
+                break;
+            case "reportConnectPlayback":
             case "putProgress":
                 await Reply(context, 204, null);
                 break;
@@ -251,23 +269,59 @@ public sealed class FakeQuay : IDisposable
         var first = await socket.ReceiveAsync(buffer, stop.Token);
         var token = Encoding.UTF8.GetString(buffer, 0, first.Count);
         await Record(context, "connectSocket");
-        if (first.MessageType != WebSocketMessageType.Text || !sessions.ContainsKey(token))
+        if (first.MessageType != WebSocketMessageType.Text || !sessions.TryGetValue(token, out var profile))
         {
             await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "authentication failed", stop.Token);
             return;
         }
-        sockets[socket] = true;
-        foreach (var line in File.ReadLines(Path.Combine(responses, "connectSocket.jsonl")))
-            await socket.SendAsync(Encoding.UTF8.GetBytes(line), WebSocketMessageType.Text, true, stop.Token);
-        while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+        using (socket)
         {
-            var message = await socket.ReceiveAsync(buffer, stop.Token);
-            if (message.MessageType != WebSocketMessageType.Close) continue;
-            if (socket.State == WebSocketState.CloseReceived)
-                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop.Token);
-            break;
+            // Only the API parser tests want the scripted commands. App tests drive the socket themselves.
+            if (ReplayConnectEvents)
+            {
+                foreach (var line in File.ReadLines(Path.Combine(responses, "connectSocket.jsonl")))
+                    await socket.SendAsync(Encoding.UTF8.GetBytes(line), WebSocketMessageType.Text, true, stop.Token);
+            }
+            else
+            {
+                var hello = new JsonObject { ["event"] = "hello", ["data"] = new JsonObject { ["deviceId"] = context.Request.QueryString["id"] } };
+                await socket.SendAsync(Encoding.UTF8.GetBytes(hello.ToJsonString()), WebSocketMessageType.Text, true, stop.Token);
+            }
+            sockets[socket] = profile;
+            try
+            {
+                while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+                {
+                    var message = await socket.ReceiveAsync(buffer, stop.Token);
+                    if (message.MessageType != WebSocketMessageType.Close) continue;
+                    if (socket.State == WebSocketState.CloseReceived)
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop.Token);
+                    break;
+                }
+            }
+            finally { sockets.TryRemove(socket, out _); }
         }
-        sockets.TryRemove(socket, out _);
+    }
+
+    public bool ReportedPlayback(string videoId, bool paused)
+    {
+        var body = Last("reportConnectPlayback", "body", "");
+        if (string.IsNullOrEmpty(body)) return false;
+        var playback = JsonNode.Parse(body)?["playback"];
+        return (string)playback?["videoId"] == videoId && (double?)playback?["durationSeconds"] > 0
+            && (bool?)playback?["paused"] == paused;
+    }
+
+    public string LiveVideo { get; set; }
+    public bool ReplayConnectEvents { get; set; }
+    public int ConnectedDevices => sockets.Count;
+    public string ConnectedProfiles => string.Join("\n", sockets.Values);
+
+    public void SendConnectEvent(string json)
+    {
+        var socket = sockets.Keys.Single();
+        socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(json)), WebSocketMessageType.Text, true, stop.Token)
+            .GetAwaiter().GetResult();
     }
 
     string Response(string name)
@@ -281,6 +335,39 @@ public sealed class FakeQuay : IDisposable
         var token = $"session-{Interlocked.Increment(ref sessionCount)}";
         sessions[token] = response.EndsWith("-bob") ? "bob" : "alice";
         return Response(response).Replace("session-token", token);
+    }
+
+    // Stand in for YouTube on loopback. These requests are outside Quay's OpenAPI contract.
+    async Task Trailer(HttpListenerContext context, string path)
+    {
+        var request = context.Request;
+        if (request.Headers["Authorization"] != null || request.Headers["Cookie"] != null)
+        {
+            await Problem(context, 403);
+            return;
+        }
+        if (path == "/sw.js_data" && request.HttpMethod == "GET")
+        {
+            await Reply(context, 200, ")]}'\n[[null,null,[[[" + string.Concat(Enumerable.Repeat("null,", 13)) + "\"visitor\"]]]]]");
+            return;
+        }
+        var body = JsonNode.Parse(await new StreamReader(request.InputStream).ReadToEndAsync());
+        var client = (string)body?["context"]?["client"]?["clientName"];
+        if (request.HttpMethod != "POST" || (string)body?["videoId"] != "testTrailer")
+        {
+            await Problem(context, 400);
+            return;
+        }
+        if (client == "VISIONOS") refusedPrimary = RefuseTrailer;
+        var response = client switch
+        {
+            "VISIONOS" when !refusedPrimary && !ProgressiveTrailer && request.Headers["X-Goog-Visitor-Id"] == "visitor" =>
+                """{"playabilityStatus":{"status":"OK"},"streamingData":{"hlsManifestUrl":"https://media.test/master.m3u8?sig=a%2Fb"}}""",
+            "IOS_PRODUCER" when !RefuseTrailer && !refusedPrimary =>
+                """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[{"mimeType":"video/mp4","url":"https://media.test/videoplayback?sig=c%2Fd"}]}}""",
+            _ => """{"playabilityStatus":{"status":"UNPLAYABLE"}}""",
+        };
+        await Reply(context, 200, response);
     }
 
     async Task Record(HttpListenerContext context, string operation)

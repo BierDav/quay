@@ -253,6 +253,7 @@ private fun connectTests() {
     test("follows the Connect socket until the server closes it") { _ ->
         withQuay { quay ->
             quay.signIn()
+            quay.server.ReplayConnectEvents = true
             val events = Channel<ConnectEvent>(Channel.UNLIMITED)
             coroutineScope {
                 val stream = launch(Dispatchers.Default) { quay.client.connectEvents(TV) { events.send(it) } }

@@ -18,12 +18,9 @@ import quay.desktop.cast.MacCastTargets
 import quay.desktop.cast.RelayStream
 import quay.desktop.pip.MacAirPlayTargets
 import quay.desktop.player.StreamBandwidth
-import quay.ui.player.ConnectPlayerReceiver
+import quay.ui.player.PlayerConnect
 import quay.ui.shared.PlaybackRequest
-import quay.ui.shared.connect.ApiConnectServer
 import quay.ui.shared.connect.ConnectDeviceStore
-import quay.ui.shared.connect.ConnectHost
-import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.connect.connectDeviceName
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -34,8 +31,10 @@ import kotlin.time.Clock
  * The Mac's Quay Connect: online while signed in, its commands carried out by the shared player, or by the AirPlay TV
  * it casts to for another device ([relay]).
  */
-internal class DesktopConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver, val relay: AirPlayRelay) {
-    val host = ConnectHost(connect)
+internal class DesktopConnect(player: PlayerConnect, val relay: AirPlayRelay) {
+    val connect = player.connect
+    val receiver = player.receiver
+    val host = player.host
 
     /** AirPlay in the system's menu, for the Mac's own player. */
     val cast = MacAirPlayTargets()
@@ -51,10 +50,8 @@ internal fun rememberDesktopConnect(
     scope: CoroutineScope,
 ): DesktopConnect {
     val connect = remember(platform) {
-        val receiver = ConnectPlayerReceiver(open = platform::play)
         val identity = desktopConnectIdentity()
-        val quayConnect =
-            QuayConnect(identity, ApiConnectServer(platform), scope, store = DesktopWatchOn(platform.profile))
+        val player = PlayerConnect(platform, identity, scope, store = DesktopWatchOn(platform.profile))
         val relay = AirPlayRelay(
             selfId = identity.id,
             link = MacAirPlayConnector,
@@ -65,16 +62,16 @@ internal fun rememberDesktopConnect(
                 RelayStream(url, playback.positionSeconds.takeIf { it > 0 })
             },
             saveProgress = { request, status -> saveProgress(store, request, status) },
-            report = quayConnect::report,
-            takeOver = receiver::takeOver,
+            report = player.connect::report,
+            takeOver = player.receiver::takeOver,
         )
         // A TV picked in the Mac's own bar plays what the Mac plays next, as Connect's play commands for the Mac do;
         // a YouTube trailer, which the TV can't fetch, still plays here.
         platform.castsInstead = { request ->
             (relay.active && !request.trailer).also { casts -> if (casts) relay.play(request) }
         }
-        DesktopConnect(quayConnect, receiver, relay).also {
-            it.connect.receiver = relay.receiver(receiver)
+        DesktopConnect(player, relay).also {
+            it.connect.receiver = relay.receiver(player.receiver)
         }
     }
     DisposableEffect(connect) {

@@ -1,14 +1,14 @@
 package quay.player
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
-/**
- * No hero preview on the TV yet: the caller keeps showing its static backdrop, since [onFirstFrame] never fires.
- * The Tizen player (BierDav/dotktx.compose.tizen) can drive a muted preview once it exposes a video surface.
- */
-@Suppress("UnusedParameter")
 @Composable
 actual fun PreviewPlayerSurface(
     streamUrl: String,
@@ -18,5 +18,12 @@ actual fun PreviewPlayerSurface(
     onFirstFrame: () -> Unit,
     modifier: Modifier,
 ) {
-    Box(modifier)
+    if (!active) return
+    // The TV can stop rendering as soon as it hides Quay. Pause even if Home never draws another frame.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val visible = remember(lifecycle) {
+        lifecycle.currentStateFlow.map { it == Lifecycle.State.RESUMED }.distinctUntilChanged()
+    }
+    val player = rememberPreviewPlayer(inOneCodec(streamUrl), startPositionSeconds, muted, visible, onFirstFrame)
+    if (player.isPlaying && player.error == null) TvVideoSurface(player, ContentScale.Crop, modifier)
 }

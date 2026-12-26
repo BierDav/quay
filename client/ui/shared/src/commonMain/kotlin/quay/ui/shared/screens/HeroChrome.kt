@@ -137,12 +137,21 @@ internal fun fade(start: Float, end: Float, color: Color, from: Float, to: Float
  * the artwork is (source-atop, in a layer of its own) and reaches past every edge, so it covers each pixel of the
  * artwork exactly as much as the artwork covers it.
  */
-internal fun Modifier.heroScrim(scrim: HeroScrim, background: Color): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+internal fun Modifier.heroScrim(scrim: HeroScrim, background: Color, videoPlane: Boolean = false): Modifier {
+    // On TV the preview clears the window to reveal video underneath. An offscreen layer would clear only
+    // the artwork, leaving the opaque page behind it. The preview only plays on a settled page.
+    if (videoPlane) {
+        return drawWithContent {
+            drawContent()
+            drawHeroScrim(scrim, background)
+        }
+    }
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             drawHeroScrim(scrim, background, bleed = SCRIM_BLEED_PX, blendMode = BlendMode.SrcAtop)
         }
+}
 
 /** How far, in pixels, the scrim reaches past the artwork's edges: past any pixel the edge only partly covers. */
 private const val SCRIM_BLEED_PX = 2f
