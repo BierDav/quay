@@ -81,6 +81,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("a4-home")
     }
     page(tv, "Android TV: Home's rows, the hero's slides and the sidebar", null) {
+        tv.showPreviewSlide()
         tv.checkPreview(muted = false)
         tv.hideDuringPreview()
         tv.press(Key.DirectionRight)
@@ -101,6 +102,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         toTop(tv)
     }
     page(tv, "Android TV: a film's page, its reviews and the way back", null) {
+        tv.showPreviewSlide()
         tv.press(Key.Enter)
         tv.waitForText("A hacker learns the truth.")
         tv.waitFor("focus on Play") { "Play" in tv.focused() }
@@ -254,6 +256,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         expect(false, tv.left, "left the app")
     }
     page(tv, "Android TV: Connect reconnects and a phone operates the player", null) {
+        tv.showPreviewSlide()
         val before = server.RequestCount("connectSocket")
         server.CloseSockets()
         tv.waitFor("Connect after server restart") {
@@ -285,6 +288,18 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("phone stopped playback") { !tv.player.isOpen }
         tv.waitFor("cleared playback report") { video !in server.Last("reportConnectPlayback", "body", "").orEmpty() }
     }
+}
+
+/** Home can advance while focus is in the sidebar. Only Matrix has a preview in listHomeHero.json. */
+private fun Tv.showPreviewSlide() {
+    toTop(this)
+    // Both titles are composed during the crossfade. The shelf card is called "The Matrix".
+    waitFor("a settled featured title") {
+        val shown = texts()
+        ("Matrix" in shown) != ("Serie" in shown)
+    }
+    if ("Serie" in texts()) press(Key.DirectionLeft)
+    waitFor("the featured film") { "Matrix" in texts() && "Serie" !in texts() }
 }
 
 /** On Home, to the first picture's button. */
