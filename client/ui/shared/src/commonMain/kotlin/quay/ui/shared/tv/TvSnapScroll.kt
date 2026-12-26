@@ -5,8 +5,14 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -27,6 +33,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.relocation.BringIntoViewModifierNode
 import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import kotlinx.coroutines.launch
@@ -47,6 +54,31 @@ fun TvSnapScrolling(content: @Composable () -> Unit) {
 
 /** What a focused item keeps free around it in a scrolling container: the remote's ring, and a gap past that. */
 val TvFocusRoom: Dp = RingReach + 7.dp
+
+/**
+ * A TV shelf keeps the focused card at the start margin. The empty space after the last card lets even a short
+ * row scroll that far. The cards still take focus themselves, so OK, Back and the next row know which one it is.
+ */
+@Composable
+fun TvLazyRow(
+    state: LazyListState,
+    contentPadding: PaddingValues,
+    horizontalArrangement: Arrangement.Horizontal,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit,
+) {
+    TvSnapScrolling {
+        LazyRow(
+            state = state,
+            modifier = modifier.tvSnapScroll(state, Orientation.Horizontal),
+            contentPadding = contentPadding,
+            horizontalArrangement = horizontalArrangement,
+        ) {
+            content()
+            item { Spacer(Modifier.fillParentMaxWidth()) }
+        }
+    }
+}
 
 /**
  * Under [TvSnapScrolling], scrolls this container at once, in one frame, to show the item the remote moves focus
@@ -214,10 +246,15 @@ private class TvSnapScrollNode(var state: ScrollableState, var orientation: Orie
         val child = boundsProvider() ?: return
         if (!childCoordinates.isAttached) return
         val local = Rect(own.localPositionOf(childCoordinates, child.topLeft), child.size)
-        val distance = if (snaps()) snapDistance(local, own) else 0f
+        val rtl = orientation == Orientation.Horizontal && currentValueOf(LocalLayoutDirection) == LayoutDirection.Rtl
+        val distance = if (snaps()) snapDistance(local, own, rtl) else 0f
         val scrolled = if (distance != 0f) state.scrollBy(distance) else 0f
         // Then the containers around this one, with the item where this one has just moved it.
-        val shift = if (orientation == Orientation.Vertical) Offset(0f, -scrolled) else Offset(-scrolled, 0f)
+        val shift = when {
+            orientation == Orientation.Vertical -> Offset(0f, -scrolled)
+            rtl -> Offset(scrolled, 0f)
+            else -> Offset(-scrolled, 0f)
+        }
         val shifted = local.translate(shift)
         bringIntoView { shifted }
     }
@@ -225,18 +262,22 @@ private class TvSnapScrollNode(var state: ScrollableState, var orientation: Orie
     @OptIn(ExperimentalFoundationApi::class)
     private fun snaps() = currentValueOf(LocalBringIntoViewSpec) === TvNoFocusScroll
 
-    private fun snapDistance(item: Rect, own: LayoutCoordinates): Float = with(currentValueOf(LocalDensity)) {
-        if (orientation == Orientation.Vertical) {
-            val before = room.calculateTopPadding().toPx()
-            val after = room.calculateBottomPadding().toPx()
-            scrollDistance(item.top, item.height, own.size.height.toFloat(), before, after)
-        } else {
-            val direction = currentValueOf(LocalLayoutDirection)
-            val before = room.calculateLeftPadding(direction).toPx()
-            val after = room.calculateRightPadding(direction).toPx()
-            scrollDistance(item.left, item.width, own.size.width.toFloat(), before, after)
+    private fun snapDistance(item: Rect, own: LayoutCoordinates, rtl: Boolean): Float =
+        with(currentValueOf(LocalDensity)) {
+            if (orientation == Orientation.Vertical) {
+                val before = room.calculateTopPadding().toPx()
+                val after = room.calculateBottomPadding().toPx()
+                scrollDistance(item.top, item.height, own.size.height.toFloat(), before, after)
+            } else {
+                val start = if (rtl) own.size.width - item.right else item.left
+                val list = state as? LazyListState
+                if (list != null) return@with start - list.layoutInfo.beforeContentPadding
+                val direction = currentValueOf(LocalLayoutDirection)
+                val before = room.calculateStartPadding(direction).toPx()
+                val after = room.calculateEndPadding(direction).toPx()
+                scrollDistance(start, item.width, own.size.width.toFloat(), before, after)
+            }
         }
-    }
 }
 
 /**

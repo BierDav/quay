@@ -29,10 +29,8 @@ REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coi
 # Repositories whose packages come from these releases only, and of them from the build that a name ends in. The rolling release of
 # dotktx.compose is published even when its tests fail, and keeps only the newest build.
 PINNED = {"dotktx.compose": {"ci-clr-compose-ui-94": "", "ci-clr-room": "-bierdav.2"}}
-# BierDav/dotktx.compose.tizen, branch t3/prepare-rows on clr/scene-v3: the TV host in C#, the library's C functions and the scene that draws Compose.
-TIZEN_HOST = "a04d04cc2e5cc520128ac88828038a59c10ec351"
-# The same, branch clr/aotroots-constructors: the tool that lists what NativeAOT must keep. Used until the branch above has it.
-AOT_ROOTS = "9c15b8bb5004f76f75e7184e3796375952db73f0"
+# The TV host, scene library and NativeAOT roots generator come from one tested revision.
+TIZEN_HOST = "4c0d817b2acc589f3e2ba1e150f92b36b97941ce"
 # Mozilla's certificates, for a TV whose own the app can't read.
 CERTIFICATES = ("https://curl.se/ca/cacert-2026-12-03.pem",
                 "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12")
@@ -150,20 +148,20 @@ def checked(url, sha256):
 
 
 def fetch_tizen_host():
-    """The sources at TIZEN_HOST and AOT_ROOTS, in artifacts/. The commit's hash is what an archive is checked by, in its folder's name."""
-    for name, commit in (("tizen-host", TIZEN_HOST), ("aot-roots", AOT_ROOTS)):
-        target = HERE / "artifacts" / name
-        done = target / "commit.txt"
-        if done.exists() and done.read_text() == commit:
-            continue
+    """The host archive includes its commit hash in the top-level directory name."""
+    target = HERE / "artifacts" / "tizen-host"
+    done = target / "commit.txt"
+    if done.exists() and done.read_text() == TIZEN_HOST:
+        return
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        archive = Path(folder) / "host.tar.gz"
+        download(f"https://github.com/BierDav/dotktx.compose.tizen/archive/{TIZEN_HOST}.tar.gz", archive)
+        with tarfile.open(archive) as tar:
+            tar.extractall(folder, filter="data")
+        source = Path(folder) / f"dotktx.compose.tizen-{TIZEN_HOST}"
+        (source / "commit.txt").write_text(TIZEN_HOST)
         shutil.rmtree(target, ignore_errors=True)
-        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-            archive = Path(folder) / "host.tar.gz"
-            download(f"https://github.com/BierDav/dotktx.compose.tizen/archive/{commit}.tar.gz", archive)
-            with tarfile.open(archive) as tar:
-                tar.extractall(folder, filter="data")
-            (Path(folder) / f"dotktx.compose.tizen-{commit}").rename(target)
-        done.write_text(commit)
+        source.rename(target)
 
 
 def fetch_sqlite():

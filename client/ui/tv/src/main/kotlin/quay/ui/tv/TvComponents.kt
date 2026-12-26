@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -56,6 +55,7 @@ import quay.ui.shared.restore.LocalPageMemory
 import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.PageMemory
 import quay.ui.shared.restore.pageItems
+import quay.ui.shared.tv.TvLazyRow
 import quay.ui.shared.tv.tvShowWhole
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
@@ -139,7 +139,7 @@ internal fun TvShelf(
                 modifier = Modifier.padding(horizontal = TvSafeHorizontal),
             )
         }
-        LazyRow(
+        TvLazyRow(
             state = state,
             modifier = Modifier.fillMaxWidth().then(if (restoreFocus) Modifier.focusRestorer() else Modifier),
             contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 12.dp),

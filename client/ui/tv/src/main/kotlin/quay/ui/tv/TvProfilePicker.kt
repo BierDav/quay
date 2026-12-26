@@ -2,20 +2,20 @@ package quay.ui.tv
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -51,10 +51,11 @@ import quay.ui.shared.screens.ADD_PROFILE_TAG
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.ProfilePhoto
 import quay.ui.shared.screens.profileTileTag
+import quay.ui.shared.tv.TvLazyRow
 
 /**
  * "Who's watching?" on the TV: a card for each profile signed in on it, one to add one, and the settings above them.
- * [open] is the profile open now, if any, which wears a check. That one, or else the first, takes [initialFocusModifier].
+ * [open] is the profile open now, if any, which wears a check. [focus] returns to that one, or else the first.
  */
 @Composable
 internal fun TvProfilePicker(
@@ -63,8 +64,8 @@ internal fun TvProfilePicker(
     onPick: (ProfileChoice) -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
+    focus: TvFocusMemory,
     modifier: Modifier = Modifier,
-    initialFocusModifier: Modifier = Modifier,
     open: ProfileChoice? = null,
 ) {
     Box(modifier.fillMaxSize().padding(vertical = TvSafeVertical)) {
@@ -87,19 +88,26 @@ internal fun TvProfilePicker(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                // The padding scrolls along, so a focused card at either end has room to grow.
-                modifier = Modifier.horizontalScroll(rememberScrollState())
-                    .padding(horizontal = TvSafeHorizontal, vertical = 16.dp),
+            val first = open ?: profiles.firstOrNull()
+            // The open profile needs to be composed before it can take initial focus, even far along the row.
+            val start = profiles.indexOfFirst { it == first }.coerceAtLeast(0)
+            val state = rememberLazyListState(start)
+            ScrollToRestoredFocus(focus, state, start) { key -> start.takeIf { key == TV_CONTENT_FOCUS } }
+            TvLazyRow(
+                state = state,
+                contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                val first = open ?: profiles.firstOrNull()
-                for (profile in profiles) {
+                items(profiles, key = ::profileTileTag) { profile ->
+                    val initial = if (profile == first) {
+                        Modifier.restorableFocus(focus, TV_CONTENT_FOCUS, track = false)
+                    } else {
+                        Modifier
+                    }
                     TvProfileCard(
                         name = profile.name,
                         onClick = { onPick(profile) },
-                        modifier = (if (profile == first) initialFocusModifier else Modifier)
-                            .testTag(profileTileTag(profile)),
+                        modifier = initial.testTag(profileTileTag(profile)),
                         open = profile == open,
                         default = profile.default,
                     ) {
@@ -112,13 +120,15 @@ internal fun TvProfilePicker(
                         }
                     }
                 }
-                TvProfileCard(
-                    name = quayString(Res.string.profiles_add),
-                    onClick = onAdd,
-                    modifier = Modifier.testTag(ADD_PROFILE_TAG),
-                    background = MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(48.dp))
+                item {
+                    TvProfileCard(
+                        name = quayString(Res.string.profiles_add),
+                        onClick = onAdd,
+                        modifier = Modifier.testTag(ADD_PROFILE_TAG),
+                        background = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(48.dp))
+                    }
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

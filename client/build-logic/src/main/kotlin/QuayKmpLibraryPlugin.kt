@@ -17,9 +17,9 @@ class QuayKmpLibraryPlugin : Plugin<Project> {
 
         extensions.configure<KotlinMultiplatformExtension> {
             jvm()
-            // The browser app (:app:web) served from quay.quickme.at.
-            wasmJs {
-                browser()
+            // Overdub's runtime has no Wasm variant. The web app always builds separately from native releases.
+            if (target.parent?.name != "ui" || !target.providers.gradleProperty("overdub.release").isPresent) {
+                wasmJs { browser() }
             }
             extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
                 compileSdk {

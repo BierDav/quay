@@ -264,7 +264,7 @@ static void onMain(dispatch_block_t block) {
     if ([NSThread isMainThread]) block(); else dispatch_async(dispatch_get_main_queue(), block);
 }
 
-/** Hosts an AVPlayerLayer; black where the layer letterboxes. */
+/** Shared by the main window and picture in picture. Black where the layer letterboxes. */
 @interface QuayPipVideoView : NSView
 @property (readonly, nonatomic) AVPlayerLayer *playerLayer;
 @end
@@ -645,6 +645,28 @@ JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_airPlaySupported(JNIEnv 
 
 JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_hasPlayer(JNIEnv *env, jobject self, jlong sid) {
     return QuayPipPlayer(sid) != nil;
+}
+
+// Nucleus mounts this view below its Metal surface. AVFoundation presents frames on the display clock
+// while Compose draws the controls and subtitles independently. The session still owns the player.
+JNIEXPORT jlong JNICALL Java_quay_desktop_pip_MacPip_createVideoView(JNIEnv *env, jobject self, jlong sid) {
+    if (![NSThread isMainThread]) return 0;
+    AVPlayer *player = QuayPipPlayer(sid);
+    if (!player) return 0;
+    QuayPipVideoView *view = [[QuayPipVideoView alloc] initWithPlayer:player frame:NSZeroRect];
+    view.autoresizingMask = NSViewNotSizable;
+    return (jlong)(intptr_t)(__bridge_retained void *)view;
+}
+
+JNIEXPORT void JNICALL Java_quay_desktop_pip_MacPip_setVideoFill(JNIEnv *env, jobject self, jlong handle, jboolean fill) {
+    QuayPipVideoView *view = (__bridge QuayPipVideoView *)(void *)(intptr_t)handle;
+    AVLayerVideoGravity gravity = fill ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+    if (![view.playerLayer.videoGravity isEqual:gravity]) view.playerLayer.videoGravity = gravity;
+}
+
+JNIEXPORT void JNICALL Java_quay_desktop_pip_MacPip_releaseVideoView(JNIEnv *env, jobject self, jlong handle) {
+    QuayPipVideoView *view = (__bridge_transfer QuayPipVideoView *)(void *)(intptr_t)handle;
+    view.playerLayer.player = nil;
 }
 
 JNIEXPORT void JNICALL Java_quay_desktop_pip_MacPip_prepareSeek(

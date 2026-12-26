@@ -73,6 +73,7 @@ import quay.ui.shared.ForwardHistory
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuayRail
 import quay.ui.shared.QuaySession
+import quay.ui.shared.QuayUpdates
 import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.restorePlayback
@@ -82,6 +83,7 @@ import quay.ui.shared.screens.ProfileGate
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import java.awt.Taskbar
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.prefs.Preferences
@@ -106,6 +108,7 @@ fun main(args: Array<String>) {
     // A trackpad pan ends as the fingers lift and Compose flings from its own velocity; the trackpad monitor
     // drops macOS's momentum, so Nucleus has none to wait for.
     System.setProperty("nucleus.tao.trackpadMomentumGraceMillis", "0")
+    QuayUpdates.start(File(System.getProperty("user.home"), "Library/Application Support/Quay").path)
     installImageCache()
     val telemetry = MacTelemetry(
         Preferences.userRoot().node("io/github/bierdav/quay/desktop"),
@@ -192,6 +195,7 @@ fun main(args: Array<String>) {
                     search
                 },
             ) {
+                LaunchedEffect(Unit) { QuayUpdates.opened() }
                 val authState by desktopAuth.state.collectAsStateWithLifecycle()
                 val scope = rememberCoroutineScope()
                 val snackbarHostState = remember { SnackbarHostState() }
