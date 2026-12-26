@@ -1,14 +1,9 @@
 package quay.player
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 
-/**
- * No hero preview on the TV yet: the caller keeps showing its static backdrop, since [onFirstFrame] never fires.
- * The Tizen player (BierDav/dotktx.compose.tizen) can drive a muted preview once it exposes a video surface.
- */
-@Suppress("UnusedParameter")
 @Composable
 actual fun PreviewPlayerSurface(
     streamUrl: String,
@@ -18,5 +13,7 @@ actual fun PreviewPlayerSurface(
     onFirstFrame: () -> Unit,
     modifier: Modifier,
 ) {
-    Box(modifier)
+    if (!active) return
+    val player = rememberPreviewPlayer(inOneCodec(streamUrl), startPositionSeconds, muted, active, onFirstFrame)
+    if (player.isPlaying && player.error == null) TvVideoSurface(player, ContentScale.Crop, modifier)
 }
