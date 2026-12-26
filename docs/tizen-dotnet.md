@@ -252,7 +252,7 @@ another version counts as missing until it is rebuilt.
 | nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player-patched` (0.3.1-bierdav.21); Quay's `PlayerScreen` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player-patched` lists what Quay uses. |
 | media3 exoplayer/-hls/-ui/-session/-cast (1.11.1), mediarouter | Android actuals only | replaced | the Tizen player (**tizen-host**) |
 | hls.js (1.7.4, npm) | browser actuals only | replaced | the Tizen player plays HLS natively |
-| Schmäh compose SDK | core/ui (Gradle plugin and `quayString` actuals) | no CLR SDK | bundled strings: Compose resources' `strings.xml`, exactly as the Wasm app does (`clrMain/.../QuayStrings.clr.kt`) |
+| Schmäh compose SDK | core/ui (Gradle plugin and `quayString` actuals) | no CLR SDK | its runtime's common sources compiled unchanged (`clrLib/Schmaeh`), with the TV's own provider ([translations](#translations)) |
 | tv-material (1.1.0) | `ui/tv` | ✅ `clrLib/TvMaterial`: the files `ui/tv` needs, from Google's sources (Apache 2.0) | none; compiled into the app ([why](#android-tvs-screens)) |
 | androidx activity-compose, appcompat | Android apps; of activity-compose, `ui/tv` uses `BackHandler` | ✅ `BackHandler` in `clrMain/kotlin/androidx`, over navigationevent; the rest isn't needed | none |
 | Kermit 2.2.0 (transitive through PowerSync) | wasm actual only | ✅ compiled into `clrLib/PowerSync`, with a writer for the console | — |
@@ -303,6 +303,25 @@ map at `0xffff0fc0`. A kernel built without `CONFIG_KUSER_HELPERS` ends such a p
 show it. The fork's build of the core looks for them in every way that code can get such an address (`tool/check_kernel_helpers.py`:
 literals, `movw` with `movt`, `mvn`), and finds none.
 
+### Translations
+
+Quay's texts come from Schmäh, as in the other apps (docs/design.md). `clrLib/Schmaeh` compiles the runtime of its Kotlin SDK, in the
+version that `gradle/libs.versions.toml` names, from the archive that Gradle has fetched and checked.
+
+- **What the TV has kept shows first** (`TvTranslations.kt`), then Schmäh is asked. The SDK's own `SchmaehProvider` asks first and waits
+  up to four seconds, so each start would begin in English. Reading, checking and asking happen off the thread that draws.
+- **Schmäh is asked** at the start and every 15 minutes, or every minute until it answers. A translation that is published meanwhile
+  shows without a restart.
+- **The language** is the TV's or the one chosen in the settings, which `language.txt` in the app's data folder keeps.
+- **Without a translation** a text is in the English that is built in. The page after an error always is, and so is all that is
+  written in the code instead of `strings.xml`.
+- **The catalogue must be main's.** The TV asks for translations of exactly the texts it was built with, named by a digest that Gradle
+  computes from `strings.xml`, and only main's builds upload theirs. With texts that main never had, all of the app would be English.
+  So new texts go to main first; `eng/check-texts.sh` compares the file with main's history, and "Texts are main's" in the TV app's
+  workflow fails otherwise.
+
+`tests/Screens` has the tests, against `FakeSchmaeh`.
+
 ## expect/actual inventory
 
 Every `expect` in Quay's client modules (`grep -rn 'expect ' client --include='*.kt'`), with its actuals and the
@@ -318,8 +337,8 @@ core/player and core/ui, ui/shared and ui/player compile with Quay's code; only 
 | `@Composable internal fun PlayerVideoSurface(player, contentScale, modifier)` (ui/player, `PlayerVideoSurface.kt`) | Nucleus `VideoPlayerSurface` (Nucleus plays through media3 there) | Nucleus texture view (`TextureView`) | `<video>` → WebGL texture | ✅ a transparent hole: the TV plays on a plane under the GL window, and the `Box` tells it where (`TvVideoOutput`) |
 | `internal val playerOwnsSubtitles: Boolean` (ui/player) | false | `textureSink != null` | true | ✅ true (Compose draws subtitles over the HUD) |
 | `internal fun displayLanguage(tag: String): String` (ui/player) | `Locale.forLanguageTag(tag).displayLanguage` | same | `Intl.DisplayNames` | ✅ own table of 42 languages in English, else the tag; .NET would need ICU for it ([below](#what-the-app-takes-from-the-tv)) |
-| `@Composable internal fun ProvideTranslations(uiTag, content)` (core/ui, `i18n/QuayLocalization.kt`) | Schmäh | Schmäh | `content()` (no Schmäh wasm SDK) | ✅ `content()`, as on Wasm |
-| `@Composable fun quayString(resource, vararg args)` (core/ui) | Schmäh lookup | Schmäh lookup | `stringResource` | ✅ `stringResource` (bundled strings) |
+| `@Composable internal fun ProvideTranslations(uiTag, content)` (core/ui, `i18n/QuayLocalization.kt`) | Schmäh | Schmäh | `content()` (no Schmäh wasm SDK) | ✅ Schmäh, what the TV has kept first |
+| `@Composable fun quayString(resource, vararg args)` (core/ui) | Schmäh lookup | Schmäh lookup | `stringResource` | ✅ Schmäh lookup |
 | `expect interface QuayConnectionFactory` (core/data, `sync/QuayConnectionFactory.kt`) | typealias `PersistentConnectionFactory` | typealias `PersistentConnectionFactory` | interface → `WebConnectionFactory` | ✅ typealias `PersistentConnectionFactory`, made with the data directory (`Application.Current.DirectoryInfo.Data`) |
 | `internal fun openDatabase(...)` (core/data) | Room, with PowerSync on its connections | the same (`nonWebMain`) | SQLite's web worker | ✅ the same `nonWebMain` as Android and the JVM ([above](#powersync-and-room)) |
 | `expect object QuayDatabaseConstructor` (core/data, `db/QuayDatabase.kt`) | KSP | KSP | KSP | ✅ KSP's code for the browser |
@@ -536,6 +555,10 @@ places in a copy that only it compiles (`WORKAROUNDS` in `eng/adapt-sources.py`)
 | function reference passed as a suspend function: `flow.onEach(writer::reconcile)` | ui/shared `screens/TitleActions.kt:120` | silent: `NotImplementedError` when it runs, on every page |
 | suspend override with a type parameter of its own that drops a generic result: `override suspend fun <R> withAllConnections(action: suspend (…) -> R) { write { action(it, …) } }` ([tmyt/dotkt#2678](https://github.com/tmyt/dotkt/issues/2678)) | core/data `sync/QuayConnectionFactory.nonWeb.kt` (`ClosingRoomPool`), and PowerSync's `RoomConnectionPool` | does not compile |
 | suspend lambda (`withContext`, `async`, `mapLatest`, …) that ends in a call or property declared `T?`, when the function around it returns another type | none at the moment; it was in ui/shared `connect/ConnectControls.kt` | silent: the result is cast to the return type of the function around it, `InvalidCastException` |
+
+A suspend lambda with two unnamed parameters, as in `onRequest { _, _ -> … }`, is wrong, too, and silent: it gets the wrong values and throws
+`InvalidCastException`. Naming one of them avoids it (`TvTranslations.kt`).
+The shared code has one, in `awaitOnline` of ui/shared's `connect/PlayingNow.kt`, which nothing on a Samsung TV calls.
 
 PowerSync's SDK meets a sixth, `nullable-body-suspend`: a suspend call with `T?` or `List<T>` of a type parameter as its type argument, as
 in `readLock { it.getOptionalAsync(…) }`, does not compile ("Unconsumed lowering fact on BirCallInstance"). `clrLib/PowerSync/powersync.patch`

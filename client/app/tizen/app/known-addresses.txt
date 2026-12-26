@@ -23,6 +23,8 @@ https://ktor.io
 https://mozilla.org
 https://openfontlicense.orghttps
 https://raw.githubusercontent.com
+https://schmaeh.quickme.a
+https://schmaeh.quickme.at
 https://socks4
 https://www.apache.org
 https://www.openssl.org
