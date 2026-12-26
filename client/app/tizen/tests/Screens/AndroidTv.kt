@@ -82,6 +82,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     }
     page(tv, "Android TV: Home's rows, the hero's slides and the sidebar", null) {
         tv.checkPreview(muted = false)
+        tv.hideDuringPreview()
         tv.press(Key.DirectionRight)
         tv.waitForText("Serie")
         tv.waitFor("preview released on the next slide") { !tv.player.isOpen }

@@ -182,6 +182,24 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
         }
     }
 
+    /** A hidden TV still dispatches work, but its GL thread may never draw the next frame. */
+    fun hideDuringPreview() {
+        val before = player.opened
+        platform.architectureComponentsOwner.setLifecycleState(Lifecycle.State.CREATED)
+        try {
+            for (step in 1..100) {
+                work.run()
+                if (!player.playing) break
+                Thread.Sleep(FRAME_MS)
+            }
+            check(!player.playing) { "The preview kept playing behind another app" }
+        } finally {
+            platform.architectureComponentsOwner.setLifecycleState(Lifecycle.State.RESUMED)
+        }
+        waitFor("preview resumes") { player.playing }
+        expect(before, player.opened, "the preview resumed in place")
+    }
+
     private fun nodes(): List<SemanticsNode> {
         val found = ArrayList<SemanticsNode>()
         fun add(node: SemanticsNode) {
