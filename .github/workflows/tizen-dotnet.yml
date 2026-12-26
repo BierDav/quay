@@ -13,9 +13,11 @@ name: Tizen .NET (DotKt)
 on:
   workflow_dispatch:
   push:
-    branches: [t3/tizen-dotnet]
+    branches: [main, t3/tizen-dotnet]
     paths:
       - "client/app/tizen/**"
+      - "client/gradle/libs.versions.toml"
+      - "api/openapi.yaml"
       - "client/core/api/**"
       - "client/core/data/**"
       - "client/core/player/src/jvmMain/kotlin/quay/player/PreviewPlayer.kt"
@@ -115,7 +117,6 @@ jobs:
           - { os: ubuntu-24.04-arm, rid: linux-arm64, mode: runtime }
           - { os: ubuntu-latest, rid: linux-x64, mode: runtime }
     env:
-      BUILD: -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true
       # MSBuild reads it from here, and a test compares it with what the app has. Not a real server.
       quayServerUrl: https://quay.example.com
     steps:
@@ -140,11 +141,11 @@ jobs:
         run: eng/generate-sources.sh data
       - name: Compile for the .NET runtime
         if: matrix.mode == 'runtime'
-        run: dotnet build tests/Api $BUILD -o artifacts/api
+        run: dotnet build tests/Api -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true -o artifacts/api
       - name: Compile with NativeAOT
         if: matrix.mode == 'NativeAOT'
         run: |
-          dotnet publish tests/Api/Aot $BUILD -r ${{ matrix.rid }} -o artifacts/api
+          dotnet publish tests/Api/Aot -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true -r ${{ matrix.rid }} -o artifacts/api
           ls -l artifacts/api/ApiTestsAot
       - name: Test
         timeout-minutes: 5

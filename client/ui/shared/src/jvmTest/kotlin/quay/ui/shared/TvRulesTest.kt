@@ -164,14 +164,15 @@ abstract class TvRules : TvAppTest() {
     }
 
     @Test
-    fun `Continue watching remembers its card, the other rows keep to the column`() = app {
+    fun `Continue watching remembers its card when the rows align at the start`() = app {
         pressUntil(Key.DirectionDown) { it.startsWith("Test Show") }
+        val margin = focusedBounds()!!.left
         press(Key.DirectionRight)
         val remembered = focusedLabel()
+        assertTrue(!remembered.startsWith("Test Show"), remembered)
+        assertEquals(margin, focusedBounds()!!.left)
         press(Key.DirectionDown)
-        val below = focusedBounds()!!
-        assertTrue(below.right > 300f, "not the row's first card: $below")
-        toFirstCard()
+        assertEquals(margin, focusedBounds()!!.left)
         press(Key.DirectionUp)
         // The shared pages' rows have names over their first cards that open them.
         if (focusedLabel().startsWith("Your")) press(Key.DirectionUp)
@@ -250,12 +251,12 @@ abstract class TvRules : TvAppTest() {
 
     /** Along the row to its first card. */
     private fun ComposeUiTest.toFirstCard() {
-        var at = focusedBounds()
+        var at = focusedLabel()
         repeat(MAX_KEYS) {
             press(Key.DirectionLeft)
             if (focusedLabel() in Rail) press(Key.DirectionRight)
-            if (focusedBounds() == at) return
-            at = focusedBounds()
+            if (focusedLabel() == at) return
+            at = focusedLabel()
         }
     }
 

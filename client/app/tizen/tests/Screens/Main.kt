@@ -504,7 +504,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.goTo("Trailer", listOf(Key.DirectionUp))
         tv.picture("13-series-trailer")
         tv.playTrailer(server)
-        tv.goTo("S01E01", down)
+        tv.focusFirstEpisode()
         tv.picture("14-episode")
         tv.goTo("S01E02", listOf(Key.DirectionRight))
         tv.picture("14-episodes")
@@ -568,6 +568,12 @@ private fun openSeries(tv: Tv) {
     tv.waitFor("focus on the page's button") { "S1 · E" in tv.focused() }
 }
 
+/** The episode to resume can be at the left margin when Down enters the row. */
+private fun Tv.focusFirstEpisode() {
+    goTo("S01E", listOf(Key.DirectionDown))
+    goTo("S01E01", listOf(Key.DirectionLeft))
+}
+
 /** From Home, plays the series from its first episode to its last. */
 private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     val player = tv.player
@@ -575,8 +581,7 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     val beforeCredits = DURATION_MS - 21_000
     fun firstEpisode() {
         openSeries(tv)
-        // The episodes may be below the screen's edge. Then they come as the remote gets there.
-        tv.goTo("S01E01", listOf(Key.DirectionDown))
+        tv.focusFirstEpisode()
     }
     page(tv, "another app takes the player, and only that episode goes on in stereo", "Home") {
         firstEpisode()

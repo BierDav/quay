@@ -97,7 +97,9 @@ fun PlayerScreen(
             onBack = { if (!hostExtras.dockOnBack()) close() },
         ) { frame, videoModifier ->
             Box(videoModifier) {
-                PlayerVideoSurface(playback.player, frame.zoom.contentScale, Modifier.fillMaxSize())
+                hostExtras.VideoSurface(frame.zoom, Modifier.fillMaxSize()) {
+                    PlayerVideoSurface(playback.player, frame.zoom.contentScale, Modifier.fillMaxSize())
+                }
                 PlayerSubtitles(playback, frame.subtitleBottom, Modifier.matchParentSize())
             }
         }

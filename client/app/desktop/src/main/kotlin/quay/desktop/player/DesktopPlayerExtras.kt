@@ -10,6 +10,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.filterNotNull
 import quay.desktop.DesktopConnect
 import quay.desktop.pip.MacAirPlay
@@ -23,6 +24,7 @@ import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerSession
+import quay.ui.player.VideoZoom
 
 /** The macOS player's picture in picture, and Quay Connect with AirPlay among its receivers. */
 private class DesktopPlayerExtras(
@@ -44,6 +46,20 @@ private class DesktopPlayerExtras(
 
     private val canEnterPip: Boolean
         get() = session.status.let { it.playing || (it.loading && it.playWhenReady) }
+
+    override val nativeVideo: Boolean get() = videoSession != null
+
+    private val videoSession: Long? get() = macVideoSession(session.player)
+
+    @Composable
+    override fun VideoSurface(zoom: VideoZoom, modifier: Modifier, fallback: @Composable () -> Unit) {
+        val id = videoSession
+        if (id == null) {
+            fallback()
+        } else {
+            MacVideoSurface(id, session.aspect, zoom, modifier, fallback)
+        }
+    }
 
     override val pinsControls: Boolean get() = airPlay.pickerOpen
 
