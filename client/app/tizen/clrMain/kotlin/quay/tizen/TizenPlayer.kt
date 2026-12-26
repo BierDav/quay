@@ -5,9 +5,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nucleusframework.mediaplayer.VideoPlayerError
 import kotlinx.coroutines.CoroutineScope
@@ -19,9 +22,13 @@ import quay.data.download.masterAddress
 import quay.data.model.TitleId
 import quay.data.model.Track
 import quay.data.sync.ProfileSyncStore
+import quay.player.inOneCodec
+import quay.tizen.auth.TizenAuth
+import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
 import quay.ui.player.PlayerBackend
+import quay.ui.player.PlayerConnect
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerSession
@@ -29,7 +36,9 @@ import quay.ui.player.PlayerStream
 import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
 import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.tv.TvPlayerDock
+import quay.youtube.YouTubeStreamResolver
 
 /**
  * Whether the TV's player gets a film's surround sound. The server lists stereo only, unless asked. A 2024 TV plays what it keeps
@@ -60,14 +69,30 @@ class SurroundSound {
     }
 }
 
-/**
- * The stream at [url], in one kind of picture: HEVC where the film has it, or else what it has. The server's list may mix HEVC with
- * H.264 for slow connections. The TV's player changes to such a picture, but the old one stands still while the sound plays on.
- */
-private fun inOneCodec(url: String): String = url + (if ('?' in url) "&" else "?") + "video=hevc"
+/** A separate HTTP client keeps Quay credentials out of requests to YouTube. Screens supplies a local fake. */
+val LocalTrailerResolver = staticCompositionLocalOf { YouTubeStreamResolver() }
 
-/** Streams for the TV's own player: always the server's HLS stream, as in the browser (WebPlayerBackend in app/web). */
-private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : PlayerBackend {
+/** The TV resolves trailers itself because their URLs are tied to its address. */
+private class TizenPlayerBackend(
+    private val platform: TizenPlatformBridge,
+    private val youtube: YouTubeStreamResolver,
+) : PlayerBackend {
+    private var trailerHls = false
+    private var preferProgressive = false
+
+    override suspend fun openTrailer(youtubeId: String): PlayerStream {
+        val stream = youtube.resolve(youtubeId, preferProgressive)
+        trailerHls = stream.hls
+        return PlayerStream(stream.url)
+    }
+
+    /** The master can mix AVC and VP9. If the TV rejects it, try a single MP4 on the next retry. */
+    fun trailerFailed(error: VideoPlayerError?) {
+        if (trailerHls && (error is VideoPlayerError.CodecError || error is VideoPlayerError.SourceError)) {
+            preferProgressive = true
+        }
+    }
+
     override suspend fun open(videoId: String): PlayerStream {
         val playback: PlaybackOutputBody = platform.withApi { client ->
             val response = client.videos.startPlayback(videoId)
@@ -108,16 +133,47 @@ private class TizenPlayerExtras(private val session: PlayerSession, private val 
     }
 }
 
+/** Both TV layouts use the same receiver. Commands run on the scene thread, like remote key presses. */
+@Composable
+internal fun rememberTvConnect(
+    auth: TizenAuth,
+    platform: TizenPlatformBridge,
+    store: ProfileSyncStore,
+    uiState: UiStateKeeper,
+): PlayerConnect {
+    val scope = rememberCoroutineScope()
+    val player = remember(platform) { PlayerConnect(platform, auth.connectIdentity, scope, alwaysPlayHere = true) }
+    // A hidden Tizen app cannot bring its player to the front. Rejoin when the TV shows Quay again.
+    LifecycleResumeEffect(player) {
+        player.connect.start()
+        onPauseOrDispose { player.connect.stop() }
+    }
+    LaunchedEffect(uiState) {
+        val restored = uiState.restorePlayback(store, platform) ?: return@LaunchedEffect
+        // A phone or the remote may have started another title during the server check.
+        if (platform.nowPlaying.value == null) platform.play(restored.request)
+    }
+    return player
+}
+
 /** The player over the app while the bridge has something to play; what it plays is kept in [uiState]. As NowPlaying in app/web. */
 @Composable
-internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, scope: CoroutineScope, uiState: UiStateKeeper) {
+internal fun NowPlaying(
+    platform: TizenPlatformBridge,
+    store: ProfileSyncStore,
+    scope: CoroutineScope,
+    uiState: UiStateKeeper,
+    player: PlayerConnect,
+) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
-    val backend = remember(platform) { TizenPlayerBackend(platform) }
     val current = request ?: return
+    val youtube = LocalTrailerResolver.current
+    val backend = remember(platform, youtube, current) { TizenPlayerBackend(platform, youtube) }
     // One player per show: the next episode starts a new session in it.
     key(current.titleId, current.trailer) {
         PlayerScreen(
             request = current,
+            processing = player.connect.processing,
             store = store,
             backend = backend,
             hostScope = scope,
@@ -126,7 +182,14 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
             playNext = platform::play,
             extras = { session ->
                 KeepPlayerState(uiState, current, session)
+                ConnectPlayerEffect(player.connect, player.receiver, current, session, platform::closePlayer)
                 LaunchedEffect(session) {
+                    if (current.trailer) {
+                        snapshotFlow { session.retryAtMs }.collect { next ->
+                            if (next != null && session.streamUrl != null) backend.trailerFailed(session.player.error)
+                        }
+                        return@LaunchedEffect
+                    }
                     val stored = store.session.database.watch { titles().storedVideos(TitleId(current.titleId)) }.first()
                     val has = stored.any { video -> video.audio.any { it.group == Track.SURROUND } }
                     // Set anew by every failure, a second or more before the next try. There is no stream if the server didn't answer.

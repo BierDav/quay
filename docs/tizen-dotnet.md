@@ -145,12 +145,68 @@ The property also works as an environment variable, and `tizen-app.yml` asks for
 
 What the shared pages have and Android TV's don't:
 
-- on a title's page the watchlist, like and dislike, marking as watched, the ratings and the age limit;
 - on Home the button that plays the first picture's title at once, its ratings, and a page for each row of the feed;
 - translations of several texts, which are English in `ui/tv`.
 
-What Android TV has and a Samsung TV doesn't: trailers inside Quay (they open in the TV's browser), and films that play in Home's first
-picture, which stays a still one.
+The title page uses the same watchlist, like, dislike and watched actions and the same ratings as Android TV.
+Focus follows the selected button when the row scrolls and returns to it from the episodes.
+
+### Home previews
+
+The desktop and Samsung builds share `PreviewPlayer.kt`. The player opens paused, seeks to the start of the
+preview and plays a 25-second loop. Android TV's layout plays sound. The shared layout mutes the preview.
+The poster stays visible while the stream opens. The TV displays video through the same transparent rectangle
+as the main player, cropped to the featured title. Leaving the slide releases the preview.
+
+The TV has one video plane. Both layouts stop the preview when a film, episode or trailer opens, including
+playback started through Connect. A docked player keeps the plane and the audio while the viewer browses Home.
+
+### Quay Connect
+
+Both layouts use the shared `PlayerConnect` receiver. The app keeps one device ID across restarts. Choosing a
+profile starts an authenticated WebSocket for that profile. The profile picker has no connection. To find the TV
+from another device, open the same profile on both devices and keep Quay in front on the TV. Tizen pauses the
+receiver when Quay is hidden. Returning to Quay starts it again.
+
+The socket also carries processing updates. An unfinished title becomes playable once the server reports
+playable segments. The player uses the full duration for the timeline and limits seeks to the available range.
+
+On a 2024 Samsung TV, the native library from `f68e556d` running in the diagnostic host registered with Connect,
+reported playback and handled Play, Pause, Resume, Seek and Stop. The test profile's saved positions matched
+afterwards. No playable unfinished stream was available during that visit. The screen tests use a fake service
+to check the transition from zero playable seconds to a playable film.
+
+### Trailers
+
+On both sets of pages, OK on Trailer opens Quay's player. The TV resolves the YouTube ID itself with the shared
+`core/youtube` resolver and its own HTTP client. The stream URL only works from the address that requested it.
+The native player receives the complete HLS master URL or progressive MP4 URL, with no Quay credentials or changes
+to the query. Library playback's HEVC and surround settings stay separate.
+
+The player starts a new trailer at zero and leaves the title's progress alone. It offers no skips, next episode or
+preview thumbnails and does not restore a trailer after a restart. Back while playing docks it and returns focus to
+Trailer. Play brings it back full screen. A failed lookup shows the player's error and retries as on Android TV.
+When the server has no trailer, Android TV's pages omit the button and the shared pages keep their YouTube search.
+
+A public film trailer checked on macOS offered 16 SDR variants from 144p through 1080p, with H.264 and VP9 video,
+separate HE-AAC and AAC-LC audio groups and English WebVTT subtitles. The 720p H.264 video used MPEG-TS segments.
+Samsung lists [HLS v10, multiple audio tracks and the rendition tags](https://developer.samsung.com/smarttv/develop/specifications/general-specifications.html)
+for Tizen 9. Its [video specifications](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2025-tv-video-specifications.html)
+list both video codecs but guarantee seamless switching only for bitrate and resolution changes. The master keeps
+the audio renditions available. A single video playlist would lose them. If the TV reports a source or codec error
+on HLS, the next retry asks for progressive MP4 first for that playback. A network error keeps the usual HLS preference.
+
+On the same TV, the player opened a public trailer in Quay and reported advancing 640×360 H.264 video and
+stereo AAC audio. Connect showed no library playback during the trailer. Check the following on a film and a series.
+
+1. Press OK on Trailer. Check that the browser stays closed and that the picture moves with synchronised sound.
+   Watch through quality changes and seek in both directions. Check for a frozen picture while the sound continues.
+2. Once the controls hide, press Back. Check that the trailer plays in the corner with Trailer focused. Press Play
+   to expand it, then Stop. Check that Trailer has focus again and the arrows reach the episodes.
+3. Open the trailer again and check that it starts at zero. Check that no skip, next episode or preview pictures
+   appear. Restart Quay during playback and check that the trailer stays closed and the title's progress is unchanged.
+4. Check that a refused trailer shows the error card and retries in Quay. If the native player rejects HLS, check
+   that the MP4 retry has picture and sound. Play a library video afterwards and check its sound and resume point.
 
 Two things look like faults of the port and are the same on Android TV: when the player closes or docks over Home, the focus is on the
 sidebar, and Back from Settings leads to the open profile, not to the button that opened them.
@@ -286,7 +342,7 @@ core/player and core/ui, ui/shared and ui/player compile with Quay's code; only 
 | `expect interface QuayConnectionFactory` (core/data, `sync/QuayConnectionFactory.kt`) | typealias `PersistentConnectionFactory` | typealias `PersistentConnectionFactory` | interface → `WebConnectionFactory` | ✅ typealias `PersistentConnectionFactory`, made with the data directory (`Application.Current.DirectoryInfo.Data`) |
 | `internal fun openDatabase(...)` (core/data) | Room, with PowerSync on its connections | the same (`nonWebMain`) | SQLite's web worker | ✅ the same `nonWebMain` as Android and the JVM ([above](#powersync-and-room)) |
 | `expect object QuayDatabaseConstructor` (core/data, `db/QuayDatabase.kt`) | KSP | KSP | KSP | ✅ KSP's code for the browser |
-| `@Composable fun PreviewPlayerSurface(streamUrl, startPositionSeconds, muted, active, onFirstFrame, modifier)` (core/player) | media3 ExoPlayer | Nucleus `VideoPlayerSurface` | `<video>` | ✅/🚧 empty `Box`. `onFirstFrame` never fires, so the hero keeps its static backdrop. A muted preview can come later from a second Tizen player. |
+| `@Composable fun PreviewPlayerSurface(streamUrl, startPositionSeconds, muted, active, onFirstFrame, modifier)` (core/player) | media3 ExoPlayer | Nucleus `VideoPlayerSurface` | `<video>` | Nucleus with the TV's video plane, shared with the main player. See [Home previews](#home-previews). |
 | Compose resources' generated `expect` resource collectors (core/ui, generated) | generated | generated | generated | ✅ Gradle's `jvmMainResourceCollectors`, read in place |
 
 ## Signing in on the TV
@@ -442,8 +498,7 @@ where Chinese and Korean letters must show too. Tizen's font configuration has l
 computer it runs on, so the test puts the files in their place.
 
 **Not needed:** the network's state (only downloads ask whether it is metered, and the TV has none), the app's version (no screen
-shows it), a safe area (`TvWindowInsets` is fixed), links into the app, and a second player for the muted previews on Home (their
-still picture stays).
+shows it), a safe area (`TvWindowInsets` is fixed), links into the app, and a second player for Home previews.
 
 ## Kotlin features Quay uses that DotKt marks unsupported or different
 

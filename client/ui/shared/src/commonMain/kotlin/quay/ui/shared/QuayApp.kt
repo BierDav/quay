@@ -42,6 +42,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +95,7 @@ import quay.ui.shared.restore.PageMemoryOf
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.dropMissingTitles
 import quay.ui.shared.screens.LocalLibraryConnect
+import quay.ui.shared.screens.LocalTitlePreferenceScope
 import quay.ui.shared.screens.SharedCategoryScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
@@ -290,6 +292,7 @@ private fun QuayAppContent(
         LocalArtwork provides rememberArtwork(session.store),
         LocalTitleThemes provides titleThemes,
         LocalLibraryConnect provides connect.host?.connect,
+        LocalTitlePreferenceScope provides rememberCoroutineScope(),
     ) {
         // A TV is always where its own remote plays: it has no Connect bar to pick another screen with.
         val bar = connect.host.takeUnless { LocalTvMode.current }
