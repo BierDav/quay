@@ -25,10 +25,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 FEED = HERE / "artifacts" / "feed"
 DOWNLOADS = HERE / "artifacts" / "feed-downloads"
-REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coil", "MaterialKolor", "haze"]
-# Repositories whose packages come from these releases only, and of them from the build that a name ends in. The rolling release of
-# dotktx.compose is published even when its tests fail, and keeps only the newest build.
-PINNED = {"dotktx.compose": {"ci-clr-compose-ui-94": "", "ci-clr-room": "-bierdav.2"}}
+# The TV release keeps the compatible Coil, Okio, Koin, Haze and MaterialKolor packages together.
+# Rolling builds of those forks may already target newer upstream APIs with the same DotKt SDK.
+PINNED = {
+    "dotktx.compose": {"ci-clr-compose-ui-94": "", "ci-clr-room": "-bierdav.2"},
+    "dotktx.compose.tizen": {"ci-clr-player-patched": "-bierdav.21", "ci-clr-quay-packages": ""},
+    # Build 24 also supports IPv6 hosts without brackets. The TV release still carries build 22.
+    "ktor": {"ci-clr-dotkt": "-bierdav.24"},
+}
 # The TV host, scene library and NativeAOT roots generator come from one tested revision.
 TIZEN_HOST = "4c0d817b2acc589f3e2ba1e150f92b36b97941ce"
 # Mozilla's certificates, for a TV whose own the app can't read.
@@ -221,7 +225,7 @@ if sys.argv[1:] == ["--app"]:
     sys.exit()
 with ThreadPoolExecutor(8) as pool:
     print(f"| Repository | Package | Built with DotKt | Used (needs {SDK}) |\n|---|---|---|---|")
-    for rows in pool.map(fetch, REPOS):
+    for rows in pool.map(fetch, PINNED):
         for row in rows:
             print("| " + " | ".join(row) + " |")
     wanted = re.findall(r'<QuayClrPackage Include="([^"]+)"', (HERE / "Directory.Build.props").read_text())
