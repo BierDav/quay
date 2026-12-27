@@ -53,6 +53,7 @@ sentryBrowser = "11.27.0"
 curtains = "1.2.5"
 
 [libraries]
+overdub-runtime = { module = "at.quickme.overdub:overdub-runtime", version.ref = "overdub" }
 # Build-logic plugin artifacts
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }

@@ -271,6 +271,9 @@ jobs:
           # This push may already be included in a newer nightly.
           [[ "$version" =~ ^0\.1\.([0-9]+)$ ]]
           if (( GITHUB_RUN_NUMBER <= BASH_REMATCH[1] )); then exit 0; fi
+          # Overdub uses the directory name as the signed update label. The manifests inside
+          # still identify the exact nightly the update can run on.
+          version="0.1.$GITHUB_RUN_NUMBER"
           dir="ui/shared/build/overdub/releases/$version"
           mkdir -p "$dir"
           for target in android jvm; do
@@ -322,6 +325,7 @@ jobs:
           fi
           # Checks can finish out of order, even across a nightly. Compare only updates for the same host.
           updates=()
+          builds=()
           for target in android jvm; do
             patch="client/ui/shared/build/overdub/patch/$target/update.ovd"
             [[ -f "$patch" ]] || continue
@@ -332,12 +336,18 @@ jobs:
             if [[ -f "$last" ]] && (( GITHUB_RUN_NUMBER <= $(cat "$last") )); then continue; fi
             echo "$GITHUB_RUN_NUMBER" > "$last"
             updates+=("$patch")
+            builds+=("$build")
           done
           if (( ${#updates[@]} == 0 )); then exit 0; fi
           key="$RUNNER_TEMP/overdub.key"
           trap 'rm -f "$key"' EXIT
           (umask 077; printf '%s\n' "${SIGNING_KEY:?}" > "$key")
           overdub publish "${updates[@]}" --key "$key" --to "$site"
+          for build in "${builds[@]}"; do
+            file=$(cat "$site/$build/latest")
+            [[ "$file" =~ ^[0-9a-f]{32}\.ovd$ && -s "$site/$build/$file" ]]
+            printf '%s %s %s\n' "$VERSION" "${GITHUB_SHA:0:8}" "$file" >> "$site/$build/versions"
+          done
           git -C "$site" add .
           git -C "$site" -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Update Quay from $GITHUB_SHA"

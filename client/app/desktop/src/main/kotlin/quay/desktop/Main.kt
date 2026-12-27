@@ -108,7 +108,10 @@ fun main(args: Array<String>) {
     // A trackpad pan ends as the fingers lift and Compose flings from its own velocity; the trackpad monitor
     // drops macOS's momentum, so Nucleus has none to wait for.
     System.setProperty("nucleus.tao.trackpadMomentumGraceMillis", "0")
-    QuayUpdates.start(File(System.getProperty("user.home"), "Library/Application Support/Quay").path)
+    QuayUpdates.start(
+        File(System.getProperty("user.home"), "Library/Application Support/Quay").path,
+        System.getProperty("quay.version", "0.1.0"),
+    )
     installImageCache()
     val telemetry = MacTelemetry(
         Preferences.userRoot().node("io/github/bierdav/quay/desktop"),
