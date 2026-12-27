@@ -6,7 +6,6 @@ import at.quickme.overdub.app.OverdubApp
 import kotlinx.coroutines.delay
 import quay.ui.shared.screens.versionSettings
 import java.io.File
-import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 
 /** Only the native release builds include this file and the matching Overdub host. */
@@ -20,8 +19,7 @@ object QuayUpdates {
         versions = UpdateVersions(File(directory), version, OverdubApp, PUBLIC_KEY, SITE)
         versions.start(withUi)
         if (versions.initial == null) {
-            Updates.start(directory, PUBLIC_KEY, OverdubApp, withUi)
-            thread(name = "Quay updates", isDaemon = true) { Updates.download(SITE) }
+            OverdubApp.start(directory, PUBLIC_KEY, SITE, withUi)
         }
         versionSettings = { VersionSettings(versions, Overdub.active?.label ?: version) }
     }

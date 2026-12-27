@@ -10,7 +10,6 @@ if (nativeRelease.isPresent) {
     configure<at.quickme.overdub.gradle.OverdubExtension> {
         release.set(nativeRelease)
         keep.set("""(QuayUpdates|UpdateVersions)\.kt""")
-        releases.set(layout.buildDirectory.dir("overdub/releases"))
     }
 }
 

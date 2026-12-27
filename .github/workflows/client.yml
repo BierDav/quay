@@ -140,7 +140,7 @@ jobs:
           base64 -d <<< "$QUAY_ANDROID_KEYSTORE_BASE64" > "$QUAY_ANDROID_KEYSTORE"
           ./gradlew :app:android:assembleRelease :ui:shared:overdubReleaseAndroid \
             -Poverdub.release="$QUAY_VERSION" -Pquay.version="$QUAY_VERSION" -PquayServerUrl=https://quay.quickme.at
-          tar -C "ui/shared/build/overdub/releases/$QUAY_VERSION" -czf "$RUNNER_TEMP/overdub-android.tgz" \
+          tar -C "ui/shared/overdub/$QUAY_VERSION" -czf "$RUNNER_TEMP/overdub-android.tgz" \
             android.manifest android.libraries
           mv app/android/build/outputs/apk/release/android-release.apk "$RUNNER_TEMP/quay-$QUAY_VERSION-android.apk"
 
@@ -177,7 +177,7 @@ jobs:
         run: |
           ./gradlew :app:desktop:packageDmg :ui:shared:overdubReleaseJvm \
             -Poverdub.release="$QUAY_VERSION" -Pquay.version="$QUAY_VERSION"
-          tar -C "ui/shared/build/overdub/releases/$QUAY_VERSION" -czf "$RUNNER_TEMP/overdub-jvm.tgz" \
+          tar -C "ui/shared/overdub/$QUAY_VERSION" -czf "$RUNNER_TEMP/overdub-jvm.tgz" \
             jvm.manifest jvm.libraries
           mv app/desktop/build/compose/binaries/main/dmg/quay-"$QUAY_VERSION"-mac-arm64.dmg "$RUNNER_TEMP/"
 
@@ -274,11 +274,19 @@ jobs:
           # Overdub uses the directory name as the signed update label. The manifests inside
           # still identify the exact nightly the update can run on.
           version="0.1.$GITHUB_RUN_NUMBER"
-          dir="ui/shared/build/overdub/releases/$version"
+          overdub=$(awk -F '"' '/^overdub = "/ {print $2}' gradle/libs.versions.toml)
+          dir="ui/shared/overdub/$version"
           mkdir -p "$dir"
           for target in android jvm; do
-            gh release download "$tag" -p "overdub-$target.tgz" -O - | tar -xz -C "$dir"
+            gh release download "$tag" -p "overdub-$target.tgz" -O - |
+              tar -xz -C "$dir" "$target.manifest" "$target.libraries"
+            # Overdub can change its manifest format between releases.
+            if ! grep -Fxq "at.quickme.overdub:overdub-runtime:$overdub" "$dir/$target.libraries"; then
+              echo "::notice::Waiting for a nightly built with Overdub $overdub."
+              exit 0
+            fi
           done
+          echo "overdub=$overdub" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Build cumulative updates for the APK and DMG
@@ -303,10 +311,10 @@ jobs:
       - name: Install the matching Overdub CLI
         if: steps.nightly.outputs.version
         run: |
-          version=$(awk -F '"' '/^overdub = "/ {print $2}' client/gradle/libs.versions.toml)
+          version="${{ steps.nightly.outputs.overdub }}"
           cd "$RUNNER_TEMP"
           curl -fsSL "https://github.com/BierDav/overdub/releases/download/v$version/overdub-cli-$version.zip" -o cli.zip
-          echo "0d26d4259b938d9b251939c5c021829ca29b760cd6f5bfce3aa7792e08d7397e  cli.zip" | sha256sum -c -
+          echo "742f07e7d36e49273ccb4e0d84ad56883cb77bc75c41daae33ef6f9021267e85  cli.zip" | sha256sum -c -
           unzip -q cli.zip
           echo "$RUNNER_TEMP/overdub-cli-$version/bin" >> "$GITHUB_PATH"
 
@@ -329,7 +337,7 @@ jobs:
           for target in android jvm; do
             patch="client/ui/shared/build/overdub/patch/$target/update.ovd"
             [[ -f "$patch" ]] || continue
-            manifest="client/ui/shared/build/overdub/releases/$VERSION/$target.manifest"
+            manifest="client/ui/shared/overdub/$VERSION/$target.manifest"
             read -r marker build < "$manifest"
             [[ "$marker" == H && "$build" =~ ^[0-9a-f]+$ ]]
             last="$site/$target-$build.run"
