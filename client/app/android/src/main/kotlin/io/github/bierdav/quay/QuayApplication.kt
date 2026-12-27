@@ -58,7 +58,7 @@ class QuayApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        QuayUpdates.start(noBackupFilesDir.path, withUi = false)
+        QuayUpdates.start(noBackupFilesDir.path, BuildConfig.VERSION_NAME, withUi = false)
         val telemetry = androidTelemetry(this, BuildConfig.VERSION_NAME, development = BuildConfig.DEBUG)
         telemetry.startSaved()
         // The app went down once none of its activities is in sight: that's when the minute to play on starts.

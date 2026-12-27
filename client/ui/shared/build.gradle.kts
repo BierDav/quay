@@ -9,7 +9,7 @@ if (nativeRelease.isPresent) {
     apply(plugin = "at.quickme.overdub")
     configure<at.quickme.overdub.gradle.OverdubExtension> {
         release.set(nativeRelease)
-        keep.set("QuayUpdates")
+        keep.set("""(QuayUpdates|UpdateVersions)\.kt""")
         releases.set(layout.buildDirectory.dir("overdub/releases"))
     }
 }
@@ -77,6 +77,14 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.turbine)
             implementation(libs.paging.testing)
+        }
+        // Exercise the real version picker and signature checks without instrumenting the test app.
+        if (!nativeRelease.isPresent) {
+            jvmTest {
+                kotlin.srcDir("src/overdub/kotlin")
+                kotlin.exclude("**/QuayUpdates.kt")
+                dependencies { implementation(libs.overdub.runtime) }
+            }
         }
         jvmTest.dependencies {
             implementation(libs.compose.ui.test)
