@@ -122,6 +122,9 @@ import quay.ui.shared.tv.tvSnapScroll
 /** Windows whose page is at least this wide show the profile's settings and the device's side by side. */
 private val TWO_COLUMNS_MIN_WIDTH = 840.dp
 
+/** Set at startup only on builds that can install signed updates, including before a profile is open. */
+internal var versionSettings: (@Composable () -> Unit)? = null
+
 /**
  * The settings, grouped by whom they belong to: the profiles signed in here, then the one open ([session], with
  * [platform]; none while the picker asks who is watching), then this device. [deviceExtra] adds what only one kind of
@@ -156,6 +159,7 @@ fun SharedSettingsScreen(
         platform?.streamCacheBytes?.let { SettingsGroup { StreamCacheSection(platform, it) } }
         deviceExtra()
         LanguageGroup()
+        versionSettings?.invoke()
         Text(
             text = quayString(Res.string.attribution_data),
             style = MaterialTheme.typography.bodySmall,
@@ -502,14 +506,14 @@ private fun LanguageGroup() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        LanguageOption(
+        SettingsOption(
             label = quayString(Res.string.language_device),
             detail = quayString(Res.string.language_device_current, systemName),
             selected = selected == null,
             onSelect = { settings.select(null) },
         )
         LanguageMapping.offered.forEach { language ->
-            LanguageOption(
+            SettingsOption(
                 label = language.nativeName,
                 detail = null,
                 selected = selected == language.tag,
@@ -520,9 +524,15 @@ private fun LanguageGroup() {
 }
 
 @Composable
-private fun LanguageOption(label: String, detail: String?, selected: Boolean, onSelect: () -> Unit) {
+internal fun SettingsOption(
+    label: String,
+    detail: String?,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().tvRingShape(8.dp)
+        modifier = modifier.fillMaxWidth().tvRingShape(8.dp)
             .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

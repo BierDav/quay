@@ -65,6 +65,14 @@ those modules, including platform code and dependencies, ship in the next
 nightly. The workflow reports any changes Overdub refuses in the run summary.
 Development builds and the web app run without Overdub.
 
+On Android, Android TV and macOS nightlies, open **Settings** and press the
+Quay version seven times to open **Developer options**. Choose a signed
+update for this build or the bundled version, select **Apply**, then fully
+quit and reopen Quay. On Android you can force-stop the app first. The
+choice stays on this device until you select **Automatic updates** or install
+another nightly. If a pinned update fails to start, Quay falls back to the
+bundled version.
+
 ### Testing without a device
 
 Player and TV UI changes can be proved on the JVM, without an Android emulator or a
