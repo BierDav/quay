@@ -1,6 +1,6 @@
 [versions]
 kotlin = "2.5.0"
-overdub = "0.1.0-beta.2"
+overdub = "0.1.0-beta.3"
 agp = "9.5.3"
 compose = "1.13.0"
 compose-material-icons = "1.7.3"
