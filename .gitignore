@@ -15,6 +15,7 @@ client/.gradle/
 client/.kotlin/
 client/build/
 client/**/build/
+client/ui/shared/overdub/
 client/local.properties
 client/build-logic/.gradle/
 client/build-logic/build/

@@ -58,7 +58,8 @@ After checks pass on a push to `main`, the workflow builds cumulative
 updates for the latest nightly, signs them with the repository's
 `QUAY_OVERDUB_KEY` secret and publishes them on the `overdub` branch.
 Quay downloads a matching update on startup and applies it on the next
-start. The first nightly with Overdub must be installed before this works.
+start. After an Overdub upgrade, publishing resumes with the first nightly
+built with that version. Install that nightly to receive the new updates.
 
 Updates cover the shared screens and Android TV screens. Changes outside
 those modules, including platform code and dependencies, ship in the next

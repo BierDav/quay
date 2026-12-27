@@ -141,7 +141,7 @@ class UpdateVersionsTest {
     }
 
     @Test
-    fun `seven presses of OK reveal compatible updates and Apply stages the chosen one`() =
+    fun `seven presses of OK reveal compatible updates and Apply installs the choice on restart`() =
         runDesktopComposeUiTest(960, 540) {
             val versions = start()
             versionSettings = { VersionSettings(versions, versions.bundled) }
@@ -180,10 +180,13 @@ class UpdateVersionsTest {
             onNodeWithText("Apply").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
             waitUntil(timeoutMillis = 10_000) { versions.selected.value == "0.1.527" }
             onNodeWithText("Restart Quay to apply your choice.").assertExists()
+            assertNull(Overdub.active)
+            start()
+            assertEquals("0.1.527", Overdub.active?.label)
         }
 
     private object Host : OverdubHost() {
-        override val hostId = "7c5b3821ae7b7780"
+        override val hostId = "10d23d8b9fbcd137"
         override val nFns = 1
 
         override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) = error("No native calls")
@@ -191,14 +194,14 @@ class UpdateVersionsTest {
         override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int) = error("No native calls")
     }
 
-    // Overdub beta.2 CLI, disposable key. The only function, message(), changes from "Bundled" to "First update".
+    // Overdub beta.3 CLI, disposable key. The only function, message(), changes from "Bundled" to "First update".
     private companion object {
-        const val FILE = "3cad21054bca372dc16c12f54df98ebd.ovd"
+        const val FILE = "9b59878ac873b1ada56d566f30f813c7.ovd"
         const val BAD = "00000000000000000000000000000000.ovd"
-        const val KEY = "BMVUecxbzaUh3WMabegcD/z9pD1GCUbMwkBvF2mezag26TihdhVhjcrdH1SxUFSiQRqXwIHASFNMcxmF/D9krUc="
+        const val KEY = "BAzkRy6cZvZC/xZTTB6Mdv215fXxbcLimn+C/U+WkrMtseIiXPIjIZsKb3cJTfDOu5Uo5vI7BpznVue+XTgRApQ="
         const val SIGNED =
-            "T1ZEUwBHMEUCIDVjoD6MHaPhrM5nlqafQqOLc/9eoW0fxJdn3jP+nyZnAiEA9TCF1+SFyr9eEvC5ewgYFKaJiBWn" +
-                "eaE2hy7+hEH0ODYAAAGitTbg8U9WRDEKEDdjNWIzODIxYWU3Yjc3ODAHMC4xLjUyNwQMRmlyc3QgdXBkYXRlGC9t" +
-                "ZXNzYWdlKCk6a290bGluLlN0cmluZwAAAgIAAAIADAoAAOgBAOwBAAgAAgAAAAIEBgAAAAAA"
+            "T1ZEUwBHMEUCIGxuA3PbdNlSzzKYAoQ9j3tckVKkh8Mw4YePUrBcRTuIAiEA9C1i/uS2rqIfYAQW8a/skkbUmKJG" +
+                "Nwk/zMWV9iv0zrwAAAGit7KF1U9WRDEKEDEwZDIzZDhiOWZiY2QxMzcHMC4xLjUyNwQYL21lc3NhZ2UoKTprb3Rs" +
+                "aW4uU3RyaW5nDEZpcnN0IHVwZGF0ZQAAAgAAAAIADAoAAugBAOwBAAgAAgAAAAIEBgAAAAAA"
     }
 }
