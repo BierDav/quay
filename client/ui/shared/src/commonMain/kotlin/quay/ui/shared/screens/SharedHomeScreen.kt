@@ -62,6 +62,7 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.resolvePlayablePivot
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.home_retry_suggestions
@@ -350,6 +351,12 @@ fun rememberWatchlist(store: ProfileSyncStore): LazyPagingItems<TitleSummary> =
     remember(store) { store.session.database.watchlist(store.profileId) }
         .collectAsLazyPagingItems()
 
+/** [open], for the cards of [row]; notes that the title was picked there. */
+private fun <T> pickedFrom(row: String, open: (T) -> Unit): (T) -> Unit = {
+    Usage.picked(row)
+    open(it)
+}
+
 private data class HomeScreenCallbacks(
     val onOpenSummary: (TitleSummary) -> Unit,
     val onOpenCategory: (title: String, source: String) -> Unit,
@@ -389,12 +396,15 @@ fun SharedHomeScreen(
             scope.launch { importCatalogItem(platform, item)?.let(onSelectTitle) }
         },
         onOpenHeroDetails = { hero ->
+            Usage.picked("hero")
             scope.launch { resolveHeroTitleId(platform, hero)?.let(onSelectTitle) }
         },
         onPlayHeroTitle = { hero ->
+            Usage.picked("hero")
             scope.launch {
                 val request = resolveHeroPlayback(store, hero)
                 if (request != null) {
+                    Usage.found(request.titleId)
                     platform.play(request)
                 } else {
                     resolveHeroTitleId(platform, hero)?.let(onSelectTitle)
@@ -488,7 +498,7 @@ private fun HomeScreenBody(
                             cardWidth = cardWidth,
                             horizontalPadding = pad,
                             language = language,
-                            onSelect = callbacks.onOpenSummary,
+                            onSelect = pickedFrom("continue_watching", callbacks.onOpenSummary),
                         )
                     }
                 }
@@ -501,7 +511,7 @@ private fun HomeScreenBody(
                             cardWidth = libraryCardWidth,
                             horizontalPadding = pad,
                             language = language,
-                            onSelect = callbacks.onOpenSummary,
+                            onSelect = pickedFrom("watchlist", callbacks.onOpenSummary),
                             onSeeAll = { callbacks.onOpenCategory(watchlistTitle, LOCAL_WATCHLIST_SOURCE) },
                         )
                     }
@@ -519,7 +529,7 @@ private fun HomeScreenBody(
                             cardWidth = libraryCardWidth,
                             horizontalPadding = pad,
                             language = language,
-                            onSelect = callbacks.onOpenSummary,
+                            onSelect = pickedFrom("library", callbacks.onOpenSummary),
                             onSeeAll = { callbacks.onOpenCategory(libraryTitle, LOCAL_LIBRARY_SOURCE) },
                         )
                     }
@@ -531,7 +541,7 @@ private fun HomeScreenBody(
                         posterWidth = posterWidth,
                         cardWidth = cardWidth,
                         horizontalPadding = pad,
-                        onSelect = callbacks.onOpenCatalogItem,
+                        onSelect = pickedFrom(row.source, callbacks.onOpenCatalogItem),
                         onSeeAll = { callbacks.onOpenCategory(row.title, row.source) },
                     )
                 }

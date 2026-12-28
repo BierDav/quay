@@ -287,6 +287,7 @@ type putProfileSettingsInput struct {
 	Body struct {
 		AutoplayNext *bool `json:"autoplayNext,omitempty" doc:"Whether the next episode starts by itself in a show's credits."`
 		SkipTools    *bool `json:"skipTools,omitempty" doc:"Whether the player shows the tools that create skips and contribute them to SkipDB."`
+		ShareUsage   *bool `json:"shareUsage,omitempty" doc:"Whether the apps report how this profile uses Quay, where the server collects that."`
 	}
 }
 
@@ -335,6 +336,7 @@ func registerProfileRoutes(api huma.API, deps Dependencies) {
 			ID:           p.ProfileID,
 			AutoplayNext: input.Body.AutoplayNext,
 			SkipTools:    input.Body.SkipTools,
+			ShareUsage:   input.Body.ShareUsage,
 		}); err != nil {
 			return nil, huma.Error500InternalServerError("failed to save the profile's settings", err)
 		}

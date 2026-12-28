@@ -10,6 +10,10 @@
     <string name="account_library_syncing">Syncing library</string>
     <string name="account_library_offline">Offline · showing your saved library</string>
     <string name="account_library_connecting">Connecting to library</string>
+    <string name="usage_title">Usage data</string>
+    <string name="usage_body">Whoever runs this server sees under your name what you watch, search for and open, how you use the player and the app, and on which device. They may keep it for good. Reports of errors and playback problems are separate and always sent.</string>
+    <string name="usage_share">Share usage data</string>
+    <string name="usage_unsaved">Couldn’t save this. It applies on this device until Quay restarts.</string>
     <string name="account_pause_metered">Pause downloads on metered networks</string>
     <string name="account_pause_metered_body">Waits for an unmetered connection instead of downloading over cellular or a hotspot.</string>
     <string name="account_stream_cache">Stream cache</string>

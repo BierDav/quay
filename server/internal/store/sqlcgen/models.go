@@ -131,6 +131,7 @@ type Profile struct {
 	AvatarUrl    *string
 	AutoplayNext bool
 	SkipTools    bool
+	ShareUsage   bool
 }
 
 type ProfileImagePlaceholder struct {

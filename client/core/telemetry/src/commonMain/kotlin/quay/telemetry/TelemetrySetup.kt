@@ -27,6 +27,8 @@ data class TelemetryConfig(
     val environment: String,
     val serverVersion: String,
     val replays: Boolean = true,
+    /** Whether the server collects how profiles use the app ([Usage]). */
+    val usage: Boolean = false,
 )
 
 /** Keeps the last configuration on the device, so the next start reports from its first moment. */
@@ -66,6 +68,7 @@ class TelemetrySetup(
             if (target != null && target != current?.server) use(null)
             Telemetry.user(account)
             if (target != null) reportTo(target)
+            if (account != null) Usage.follow(account.sharesUsage, offered = current?.usage == true)
         }
 
     private suspend fun reportTo(server: String) {
@@ -75,7 +78,14 @@ class TelemetrySetup(
             is TelemetryAnswer.Server -> {
                 val config = answer.telemetry?.dsn(app)?.let {
                     val replays = app != TelemetryApp.TIZEN || answer.telemetry.tizenNoReplays != true
-                    TelemetryConfig(server, it, answer.telemetry.environment, answer.version, replays)
+                    TelemetryConfig(
+                        server,
+                        it,
+                        answer.telemetry.environment,
+                        answer.version,
+                        replays,
+                        answer.telemetry.usage == true,
+                    )
                 }
                 use(config)
             }
@@ -85,7 +95,7 @@ class TelemetrySetup(
     private fun use(config: TelemetryConfig?) {
         val running = current
         if (config == running) return
-        if (config != null && config == running?.copy(serverVersion = config.serverVersion)) {
+        if (config != null && config == running?.copy(serverVersion = config.serverVersion, usage = config.usage)) {
             current = config
             updated(config)
         } else {

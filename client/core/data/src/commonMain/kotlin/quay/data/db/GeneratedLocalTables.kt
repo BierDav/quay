@@ -94,6 +94,7 @@ internal val QuayLocalTables: List<LocalTable> = listOf(
             "id",
             "autoplay_next",
             "skip_tools",
+            "share_usage",
             "updated_at",
         ),
         values = { row ->
@@ -101,6 +102,7 @@ internal val QuayLocalTables: List<LocalTable> = listOf(
                 "${row}id",
                 "coalesce(CAST(${row}data ->> 'autoplay_next' AS INTEGER), 1)",
                 "coalesce(CAST(${row}data ->> 'skip_tools' AS INTEGER), 0)",
+                "coalesce(CAST(${row}data ->> 'share_usage' AS INTEGER), 1)",
                 "coalesce((SELECT CAST(round(unixepoch(CASE WHEN t GLOB '*[+-][0-9][0-9]' THEN t || ':00' WHEN t GLOB '*[+-][0-9][0-9][0-9][0-9]' THEN substr(t, 1, length(t) - 2) || ':' || substr(t, -2) ELSE t END, 'subsec') * 1000) AS INTEGER) FROM (SELECT ${row}data ->> 'updated_at' AS t)), 0)",
             )
         },

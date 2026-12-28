@@ -56,6 +56,7 @@ fun main() {
     val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
     val languageSettings = LanguageSettings(LocalStorageLanguageStore())
     val tvRemote = createTvRemote()
+    followUsage(tv = tvRemote != null)
     // The TV's pairing runs in the host's scope from poll to kept session, whatever the sign-in screen does.
     val tvPairing = TvPairingRunner(hostScope)
 

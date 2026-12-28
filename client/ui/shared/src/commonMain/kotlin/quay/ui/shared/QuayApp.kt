@@ -73,6 +73,7 @@ import org.jetbrains.compose.resources.StringResource
 import quay.data.model.ProfileId
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.nav_account
@@ -234,6 +235,7 @@ private fun QuayAppContent(
 ) {
     val backStack = rememberKeptBackStack(uiState, session, forwardHistory)
     if (forwardHistory != null) TrackForwardHistory(backStack, forwardHistory)
+    ReportScreens { backStack.lastOrNull() }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(searchRequests) {
         searchRequests?.collect {
@@ -305,6 +307,8 @@ private fun QuayAppContent(
                 BarShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
             }
             ShellConnectOverlay(bar, session.store, wide, chrome.windowInsets, connect.cast) { titleId ->
+                Usage.picked("connect")
+                Usage.opening(titleId)
                 openPage(backStack, QuayRoute.TitleDetail(titleId))
             }
         }
@@ -596,7 +600,10 @@ private fun QuayNavHost(
             rememberViewModelStoreNavEntryDecorator(),
         ),
         entryProvider = entryProvider {
-            val openTitle: (String) -> Unit = { id -> openPage(backStack, QuayRoute.TitleDetail(id)) }
+            val openTitle: (String) -> Unit = { id ->
+                Usage.opening(id)
+                openPage(backStack, QuayRoute.TitleDetail(id))
+            }
             val openSummary: (TitleSummary) -> Unit = { openTitle(opened.keep(it)) }
             val openCategory: (String, String) -> Unit = { title, source ->
                 openPage(backStack, QuayRoute.CategoryList(title, source))

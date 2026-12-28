@@ -10,6 +10,7 @@ import quay.telemetry.TelemetryConfig
 import quay.telemetry.TelemetrySetup
 import quay.telemetry.TelemetrySink
 import quay.telemetry.TelemetryStore
+import quay.telemetry.Usage
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsModule
 
@@ -35,8 +36,25 @@ internal fun webTelemetry(): TelemetrySetup {
     }
 }
 
-internal fun WebAuthState.account(server: String): TelemetryAccount? =
-    (this as? WebAuthState.SignedIn)?.let { TelemetryAccount(server, it.store.profileId.value, it.name) }
+/** Tells [Usage] that this is the browser app, on a TV if [tv], and whether its tab is in sight. */
+internal fun followUsage(tv: Boolean) {
+    Usage.runsOn(if (tv) "web_tv" else "web", mapOf("os.name" to browserPlatform()))
+    onVisibility(Usage::appShown)
+}
+
+private fun browserPlatform(): String = js("navigator.userAgentData?.platform || navigator.platform || ''")
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun onVisibility(tell: (Boolean) -> Unit): Unit = js(
+    """{
+        tell(document.visibilityState === 'visible');
+        document.addEventListener('visibilitychange', () => tell(document.visibilityState === 'visible'));
+    }""",
+)
+
+internal fun WebAuthState.account(server: String): TelemetryAccount? = (this as? WebAuthState.SignedIn)?.let {
+    TelemetryAccount(server, it.store.profileId.value, it.name, it.store.shareUsage.enabled)
+}
 
 private object BrowserSink : TelemetrySink {
     override fun distribution(name: String, value: Double, unit: String, attributes: Map<String, Any>) =

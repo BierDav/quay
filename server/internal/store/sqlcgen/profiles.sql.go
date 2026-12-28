@@ -12,7 +12,7 @@ import (
 )
 
 const getProfileByID = `-- name: GetProfileByID :one
-SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next, skip_tools
+SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next, skip_tools, share_usage
 FROM profiles
 WHERE id = $1
 `
@@ -30,12 +30,13 @@ func (q *Queries) GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, er
 		&i.AvatarUrl,
 		&i.AutoplayNext,
 		&i.SkipTools,
+		&i.ShareUsage,
 	)
 	return i, err
 }
 
 const getProfileBySubject = `-- name: GetProfileBySubject :one
-SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next, skip_tools
+SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next, skip_tools, share_usage
 FROM profiles
 WHERE oidc_subject = $1
 `
@@ -53,6 +54,7 @@ func (q *Queries) GetProfileBySubject(ctx context.Context, oidcSubject string) (
 		&i.AvatarUrl,
 		&i.AutoplayNext,
 		&i.SkipTools,
+		&i.ShareUsage,
 	)
 	return i, err
 }
@@ -61,18 +63,25 @@ const setProfileSettings = `-- name: SetProfileSettings :exec
 UPDATE profiles
 SET autoplay_next = coalesce($1, autoplay_next),
     skip_tools = coalesce($2, skip_tools),
+    share_usage = coalesce($3, share_usage),
     updated_at = now()
-WHERE id = $3
+WHERE id = $4
 `
 
 type SetProfileSettingsParams struct {
 	AutoplayNext *bool
 	SkipTools    *bool
+	ShareUsage   *bool
 	ID           uuid.UUID
 }
 
 func (q *Queries) SetProfileSettings(ctx context.Context, arg SetProfileSettingsParams) error {
-	_, err := q.db.Exec(ctx, setProfileSettings, arg.AutoplayNext, arg.SkipTools, arg.ID)
+	_, err := q.db.Exec(ctx, setProfileSettings,
+		arg.AutoplayNext,
+		arg.SkipTools,
+		arg.ShareUsage,
+		arg.ID,
+	)
 	return err
 }
 
@@ -84,7 +93,7 @@ SET username = EXCLUDED.username,
     display_name = EXCLUDED.display_name,
     avatar_url = EXCLUDED.avatar_url,
     updated_at = now()
-RETURNING id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next, skip_tools
+RETURNING id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next, skip_tools, share_usage
 `
 
 type UpsertProfileParams struct {
@@ -112,6 +121,7 @@ func (q *Queries) UpsertProfile(ctx context.Context, arg UpsertProfileParams) (P
 		&i.AvatarUrl,
 		&i.AutoplayNext,
 		&i.SkipTools,
+		&i.ShareUsage,
 	)
 	return i, err
 }

@@ -25,27 +25,48 @@ data class PlaybackSubject(
     val loadedAhead: Boolean = false,
     /** Whether it plays from a finished download; known once the stream opened. */
     val downloaded: () -> Boolean = { false },
+    val titleId: String? = null,
 )
 
 /**
  * Reports one viewing, for a player on any platform: how long the stream took to start, every stall after and what
- * stopped it ([reportWait], [reportFailure]). Call it from the player's thread.
+ * stopped it ([reportWait], [reportFailure]), and how it was watched ([ViewingUsage]). Call it from the player's
+ * thread.
  *
  * @param askedAt when the user asked for the video.
  * @param failing whether playback already failed and is trying again ([PlaybackRecovery.failing]).
+ * @param details what plays now, such as its resolution, for how it was watched.
  */
 class PlaybackReports(
     private val subject: PlaybackSubject,
     askedAt: TimeMark = TimeSource.Monotonic.markNow(),
     positionMs: () -> Long,
     private val failing: () -> Boolean,
+    durationMs: () -> Long = { 0 },
+    details: () -> Map<String, Any> = { emptyMap() },
 ) {
-    private val meter = PlaybackMeter(startedAt = askedAt, positionMs = positionMs) { reportWait(subject, it) }
+    private val viewing = ViewingUsage(subject, TimeSource.Monotonic, positionMs, durationMs, details)
+    private val meter = PlaybackMeter(startedAt = askedAt, positionMs = positionMs) {
+        reportWait(subject, it)
+        viewing.waited(it)
+    }
 
     /** Times the waits of what [reading] says the player shows, until [scope] ends. */
     fun follow(scope: CoroutineScope, reading: () -> PlaybackReading) {
-        scope.launch { snapshotFlow(reading).collect(meter::update) }
+        scope.launch {
+            snapshotFlow(reading).collect {
+                meter.update(it)
+                viewing.update(it.phase)
+            }
+        }
+        viewing.follow(scope)
     }
+
+    /** See [ViewingUsage.acted]. */
+    fun acted(action: String, detail: String? = null) = viewing.acted(action, detail)
+
+    /** See [ViewingUsage.sought]. */
+    fun sought(fromMs: Long, toMs: Long) = viewing.sought(fromMs, toMs)
 
     /** See [PlaybackMeter.linked]. */
     fun linked() = meter.linked()
@@ -58,8 +79,11 @@ class PlaybackReports(
         if (!failing()) reportFailure(subject, kind, detail)
     }
 
-    /** See [PlaybackMeter.close]. */
-    fun close() = meter.close()
+    /** See [PlaybackMeter.close] and [ViewingUsage.close]. */
+    fun close() {
+        meter.close()
+        viewing.close()
+    }
 }
 
 /**
@@ -114,7 +138,7 @@ internal val PlaybackWait.slow: Boolean
         }
     }
 
-private fun PlaybackSubject.attributes(): Map<String, Any> = buildMap {
+internal fun PlaybackSubject.attributes(): Map<String, Any> = buildMap {
     put("video.id", videoId)
     put("video.title", episode?.let { "$title – $it" } ?: title)
     val source = when {

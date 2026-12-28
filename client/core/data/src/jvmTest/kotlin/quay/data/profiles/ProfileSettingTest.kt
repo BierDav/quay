@@ -74,6 +74,18 @@ class ProfileSettingTest {
         assertFalse(store.skipTools.enabled.first(), "another device turned them off again")
     }
 
+    @Test
+    fun `usage data is shared until turned off, but not before the profile is known`() = withStore { store ->
+        assertFalse(store.shareUsage.enabled.first(), "no profile row yet")
+        store.sync(true)
+        assertTrue(store.shareUsage.enabled.first())
+        assertTrue(store.shareUsage.set(false))
+        assertFalse(store.shareUsage.enabled.first())
+        assertEquals(listOf("PUT /v1/me/settings {\"shareUsage\":false}"), requests)
+        store.powerSync.execute("UPDATE profiles SET share_usage = 0, updated_at = '2026-12-23 02:00:00+00'")
+        assertFalse(store.shareUsage.enabled.first(), "synced back")
+    }
+
     /** Brings the profile's row as sync does, at a new revision; null is a server that has no such setting. */
     private suspend fun ProfileSyncStore.sync(autoplay: Boolean?) {
         powerSync.execute(

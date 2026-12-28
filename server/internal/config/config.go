@@ -35,6 +35,9 @@ type ClientSentry struct {
 	// TizenNoReplays has the Samsung TV app send no session replays, but all
 	// else (QUAY_SENTRY_TIZEN_NO_REPLAYS).
 	TizenNoReplays bool
+	// Usage has the apps report what profiles watch, search for and use, too
+	// (QUAY_SENTRY_USAGE). Off unless the operator asks for it.
+	Usage bool
 }
 
 // Server holds configuration for the `quay server` HTTP role.
@@ -186,6 +189,9 @@ func loadClientSentry(lookup LookupFunc) (ClientSentry, error) {
 		return ClientSentry{}, errors.New("QUAY_SENTRY_TIZEN_NO_REPLAYS must be true or false")
 	}
 	c.TizenNoReplays = noReplays
+	if c.Usage, err = strconv.ParseBool(getString(lookup, "QUAY_SENTRY_USAGE", "false")); err != nil {
+		return ClientSentry{}, errors.New("QUAY_SENTRY_USAGE must be true or false")
+	}
 	return c, errors.Join(
 		checkDSN("QUAY_SENTRY_ANDROID_DSN", c.AndroidDSN),
 		checkDSN("QUAY_SENTRY_MACOS_DSN", c.MacosDSN),

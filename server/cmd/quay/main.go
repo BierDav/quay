@@ -258,6 +258,7 @@ func clientTelemetry(cfg config.Server) *api.ClientTelemetry {
 		TizenDSN:    cfg.ClientSentry.TizenDSN,
 
 		TizenNoReplays: cfg.ClientSentry.TizenNoReplays,
+		Usage:          cfg.ClientSentry.Usage,
 	}
 }
 

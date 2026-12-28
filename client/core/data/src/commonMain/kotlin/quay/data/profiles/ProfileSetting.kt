@@ -78,5 +78,17 @@ class ProfileSetting private constructor(
             read = { it?.skipTools == true },
             change = { PutProfileSettingsInputBody(skipTools = it) },
         )
+
+        /**
+         * Whether the apps report how this profile uses Quay, where the server collects that. On until turned off, but
+         * only once the row is there to say so.
+         */
+        fun shareUsage(database: LocalDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
+            database,
+            profileId,
+            api,
+            read = { it?.shareUsage == true },
+            change = { PutProfileSettingsInputBody(shareUsage = it) },
+        )
     }
 }

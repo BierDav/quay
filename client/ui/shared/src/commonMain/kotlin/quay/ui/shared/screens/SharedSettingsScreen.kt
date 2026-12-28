@@ -61,6 +61,8 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import quay.api.generated.models.LinkStatus
 import quay.api.generated.models.WatchSyncLinkInputBody
+import quay.data.profiles.ProfileSetting
+import quay.telemetry.Usage
 import quay.ui.i18n.LanguageMapping
 import quay.ui.i18n.LocalLanguageSettings
 import quay.ui.i18n.quayString
@@ -90,6 +92,10 @@ import quay.ui.resources.settings_default_body
 import quay.ui.resources.settings_device
 import quay.ui.resources.settings_profiles
 import quay.ui.resources.settings_title
+import quay.ui.resources.usage_body
+import quay.ui.resources.usage_share
+import quay.ui.resources.usage_title
+import quay.ui.resources.usage_unsaved
 import quay.ui.resources.watch_sync_email
 import quay.ui.resources.watch_sync_failed
 import quay.ui.resources.watch_sync_intro
@@ -151,6 +157,7 @@ fun SharedSettingsScreen(
         if (session != null && platform != null) {
             if (signInTvs) SettingsGroup { SignInTvSection(platform, session.name) }
             SettingsGroup { WatchSyncSection(platform) }
+            UsageGroup(session.store.shareUsage)
         }
     }
     val device: @Composable () -> Unit = {
@@ -352,9 +359,44 @@ private fun ColumnScope.DownloadsSection(platform: QuayPlatformBridge) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = pauseOnMetered, onCheckedChange = platform::setPauseOnMetered)
+        Switch(checked = pauseOnMetered, onCheckedChange = {
+            Usage.feature("pause_on_metered", if (it) "on" else "off")
+            platform.setPauseOnMetered(it)
+        })
     }
 }
+
+/** What the server collects of the open profile, and the switch that ends it; nothing where it collects nothing. */
+@Composable
+internal fun UsageGroup(share: ProfileSetting) {
+    val offered by Usage.offered.collectAsStateWithLifecycle()
+    if (!offered) return
+    val on by share.enabled.collectAsStateWithLifecycle(initialValue = false)
+    var unsaved by remember(share) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    SettingsGroup {
+        Text(quayString(Res.string.usage_title), style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                Text(quayString(Res.string.usage_share), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    quayString(Res.string.usage_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = { shared -> scope.launch { unsaved = !share.set(shared) } },
+                modifier = Modifier.testTag(USAGE_SWITCH_TAG),
+            )
+        }
+        if (unsaved) Text(quayString(Res.string.usage_unsaved), color = MaterialTheme.colorScheme.error)
+    }
+}
+
+/** The tag of the switch that shares usage data, in the settings. */
+internal const val USAGE_SWITCH_TAG = "share-usage"
 
 private class WatchSyncException(val reason: StringResource) : Exception()
 
@@ -423,7 +465,14 @@ private fun WatchSyncSection(platform: QuayPlatformBridge) {
                     TextButton(onClick = {
                         scope.launch { perform() }
                     }, enabled = !busy) { Text(quayString(Res.string.watch_sync_refresh)) }
-                    TextButton(onClick = { scope.launch { perform { platform.unlinkWatchSync() } } }, enabled = !busy) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            perform {
+                                platform.unlinkWatchSync()
+                                Usage.feature("watch_sync", "unlink")
+                            }
+                        }
+                    }, enabled = !busy) {
                         Text(quayString(Res.string.watch_sync_unlink))
                     }
                 }
@@ -439,6 +488,7 @@ private fun WatchSyncSection(platform: QuayPlatformBridge) {
                     scope.launch {
                         perform {
                             platform.linkWatchSync(email, password)
+                            Usage.feature("watch_sync", "link")
                             email = ""
                             password = ""
                         }
@@ -510,14 +560,20 @@ private fun LanguageGroup() {
             label = quayString(Res.string.language_device),
             detail = quayString(Res.string.language_device_current, systemName),
             selected = selected == null,
-            onSelect = { settings.select(null) },
+            onSelect = {
+                Usage.feature("language", "device")
+                settings.select(null)
+            },
         )
         LanguageMapping.offered.forEach { language ->
             SettingsOption(
                 label = language.nativeName,
                 detail = null,
                 selected = selected == language.tag,
-                onSelect = { settings.select(language.tag) },
+                onSelect = {
+                    Usage.feature("language", language.tag)
+                    settings.select(language.tag)
+                },
             )
         }
     }
@@ -566,7 +622,10 @@ private fun StreamCacheSection(platform: QuayPlatformBridge, sizeFlow: StateFlow
             for (option in STREAM_CACHE_SIZES) {
                 FilterChip(
                     selected = option == size,
-                    onClick = { platform.setStreamCacheBytes(option) },
+                    onClick = {
+                        Usage.feature("stream_cache", formatFileBytes(option))
+                        platform.setStreamCacheBytes(option)
+                    },
                     label = { Text(formatFileBytes(option)) },
                 )
             }

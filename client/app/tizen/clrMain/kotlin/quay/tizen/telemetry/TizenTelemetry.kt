@@ -10,6 +10,7 @@ import quay.telemetry.TelemetryAccount
 import quay.telemetry.TelemetryApp
 import quay.telemetry.TelemetrySetup
 import quay.telemetry.TelemetryStore
+import quay.telemetry.Usage
 import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.TizenAuthState
 import quay.tizen.auth.replacePrivately
@@ -59,6 +60,7 @@ class TizenTelemetry(
 
     /** Reports as the server last said, from the app's first moment on. Needs no network. */
     fun startSaved() {
+        Usage.runsOn("tizen", mapOf("os.name" to "Tizen", "os.version" to tizenVersion()))
         setup.startSaved()
         // The app may have ended between making the folder and saving what for.
         if (reporter == null) runCatching { ReportQueue.forget(folder) }
@@ -66,7 +68,7 @@ class TizenTelemetry(
 
     /** Asks the server of whoever is signed in, for as long as the app runs. */
     suspend fun follow(states: Flow<TizenAuthState>) = setup.follow(
-        states.map { state -> (state as? TizenAuthState.SignedIn)?.let { TelemetryAccount(it.server, it.store.profileId.value, it.name) } },
+        states.map { state -> (state as? TizenAuthState.SignedIn)?.let { TelemetryAccount(it.server, it.store.profileId.value, it.name, it.store.shareUsage.enabled) } },
     )
 
     /** Something caught [error], and the app goes on. [how] names what did. */

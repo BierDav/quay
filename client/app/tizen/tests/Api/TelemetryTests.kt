@@ -146,6 +146,23 @@ internal fun telemetryTests() {
             }
         }
     }
+    test("how the app is used is reported under the profile's name") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, tv = tv) { _ ->
+                    untilInUse(dir)
+                    Telemetry.distribution("usage.search", 1.0, "none", mapOf("query" to "alice in wonderland"))
+                    until("it arrives") { sentry.Items("trace_metric").size == 1 }
+                    val metric = sentry.item("trace_metric").getValue("items").jsonArray.single().jsonObject
+                    val attributes = metric.getValue("attributes").jsonObject
+                    assertEquals("alice in wonderland", attributes.at("query", "value"))
+                    assertEquals("alice", attributes.at("user.name", "value")?.lowercase())
+                }
+            }
+        }
+    }
     test("playback and errors are reported, with the profile's id and without secrets") { dir ->
         withSentry { server, sentry ->
             withTv(server, dir) { tv ->

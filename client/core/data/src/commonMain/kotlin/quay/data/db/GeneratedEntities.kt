@@ -113,6 +113,8 @@ public data class ProfileEntity(
     val autoplayNext: Boolean,
     @ColumnInfo(name = "skip_tools")
     val skipTools: Boolean,
+    @ColumnInfo(name = "share_usage")
+    val shareUsage: Boolean,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Instant,
 )
