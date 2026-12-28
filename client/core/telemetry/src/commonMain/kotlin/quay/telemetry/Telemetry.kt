@@ -1,9 +1,21 @@
 package quay.telemetry
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlin.concurrent.Volatile
 
-/** The profile that uses the app and the server it signed in to. */
-data class TelemetryAccount(val server: String, val profileId: String, val name: String)
+/**
+ * The profile that uses the app and the server it signed in to. [sharesUsage] says whether it lets the app report how
+ * it uses Quay ([Usage]).
+ */
+data class TelemetryAccount(
+    val server: String,
+    val profileId: String,
+    val name: String,
+    val sharesUsage: Flow<Boolean> = SHARES_NOTHING,
+)
+
+private val SHARES_NOTHING = flowOf(false)
 
 /** Where reports go: each platform's Sentry SDK. Attribute values are strings, numbers or booleans. */
 interface TelemetrySink {

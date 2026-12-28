@@ -65,7 +65,9 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import quay.telemetry.Usage
 import quay.ui.shared.ArtworkImage
+import quay.ui.shared.ReportScreens
 import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.rememberAccountAvatar
@@ -135,6 +137,10 @@ private fun titleStackSaver(keeper: UiStateKeeper?) = listSaver<SnapshotStateLis
 /** How long a page the last run left open waits for its focused item to come back before focusing its default. */
 private const val RESTORED_FOCUS_TIMEOUT_MS = 5_000L
 
+/** The page in sight: the title page on top, or else the [tab]'s, where [settings] are open over Account. */
+private fun openPage(titles: List<TvTitleEntry>, tab: TvTab, settings: Boolean): QuayRoute =
+    titles.lastOrNull()?.route ?: if (tab == TvTab.ACCOUNT && settings) QuayRoute.Settings else tab.route
+
 /**
  * The signed-in app: a Netflix-style sidebar with Search, Home and Account, and title pages that open full screen
  * above it. Back closes a title page, then returns to Home, then opens the sidebar, and only then leaves the app;
@@ -156,6 +162,7 @@ internal fun TvSignedInApp(
     if (keeper != null) KeepTvStack(keeper, session, tab, titles)
     val tabFocus = remember { tabFocusOf(keeper) }
     RestoredFocusFallback(titles, tabFocus.getValue(tab), tab.initialFocus)
+    ReportScreens { openPage(titles, tab, settings) }
     val holder = rememberSaveableStateHolder()
     val sidebarFocus = remember { FocusRequester() }
     var sidebarFocused by remember { mutableStateOf(false) }
@@ -163,6 +170,7 @@ internal fun TvSignedInApp(
     val open: (String) -> Unit = { titleId ->
         // Search composes again when the title page closes; don't let it grab the field and the keyboard again.
         searchFocusRequest = 0
+        Usage.opening(titleId)
         titles.add(TvTitleEntry((titles.maxOfOrNull { it.id } ?: 0) + 1, titleId))
     }
     BackHandler(enabled = titles.isNotEmpty()) {

@@ -17,6 +17,7 @@ private const val PARTIAL = ".new"
 
 /** What a report is about, by the end of its file's name. When there are too many, the first kind goes first. */
 internal enum class ReportKind(val ending: String) {
+    USAGE(".usage"),
     PLAYBACK(".report"),
     ERROR(".error"),
 

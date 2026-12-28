@@ -1,6 +1,9 @@
 package io.github.bierdav.quay
 
+import android.content.Context
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -64,6 +67,8 @@ import quay.ui.player.PlayerPlayback
 import quay.ui.player.PlayerPreview
 import quay.ui.player.PlayerTrack
 import quay.ui.player.PlayerTrackKind
+import quay.ui.player.usageAction
+import quay.ui.player.usageDetails
 import quay.ui.shared.tmdbArtworkUrl
 import quay.youtube.YouTubeStreamResolver
 import kotlin.math.roundToInt
@@ -216,6 +221,7 @@ internal class PhonePlayback(
     override var speed: Float
         get() = speedState
         set(value) {
+            if (value != speedState) reports.acted("speed", value.toString())
             player.setPlaybackSpeed(value)
             speedState = value
             limitSound()
@@ -269,11 +275,33 @@ internal class PhonePlayback(
 
     /** Tells telemetry how long the stream takes to start, and of every stall and failure after. */
     private val reports = PlaybackReports(
-        PlaybackSubject(slot.videoId, title, episode, slot.trailer, handedOver != null) { downloaded },
+        PlaybackSubject(
+            slot.videoId,
+            title,
+            episode,
+            slot.trailer,
+            handedOver != null,
+            downloaded = { downloaded },
+            titleId = slot.titleId,
+        ),
         askedAt,
         { positionMs },
         { recovery.failing },
+        { durationMs },
+        ::playingDetails,
     )
+
+    /** What is known of the video's file, for [reports]. */
+    private var stored: VideoDetail? = null
+
+    /** What plays now and over which network. A Cast device doesn't say what it shows. */
+    private fun playingDetails(): Map<String, Any> = buildMap {
+        putAll(usageDetails(stored, videoSize.width, videoSize.height, speed))
+        put("cast", isCasting)
+        if (isCasting) return@buildMap
+        localPlayer.videoFormat?.bitrate?.takeIf { it > 0 }?.let { put("video.bitrate", it) }
+        app.networkType()?.let { put("network", it) }
+    }
 
     /** Whether the current position is known, including where playback stood before a retry opened. */
     val canSavePlayer: Boolean get() = loaded || recovery.resumeMs != null
@@ -302,6 +330,7 @@ internal class PhonePlayback(
                 }
             }
         }
+        if (!trailer) scope.launch { stored = video(slot) }
         reports.follow(scope) {
             // A Cast device shows the picture itself, and with the screen off there is none to show.
             val shown = rendered || isCasting || soundOnly
@@ -622,17 +651,20 @@ internal class PhonePlayback(
         }
         val action = status.onPlay
         if (action == PlayAction.NONE) return
+        reports.acted("play")
         wantsPlay = true
         if (action == PlayAction.RESTART) player.seekTo(0)
         player.play()
     }
 
     override fun pause() {
+        if (status.playWhenReady) reports.acted("pause")
         wantsPlay = false
         player.pause()
     }
 
     override fun seekTo(positionMs: Long) {
+        reports.sought(this.positionMs, positionMs.coerceAtLeast(0))
         // While the stream fails, the next try resumes there.
         if (recovery.failing) {
             recovery.seekTo(positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
@@ -732,15 +764,25 @@ internal class PhonePlayback(
     override val tracks: List<PlayerTrack>
         get() = playerTracks.playable(selection.preferred)
 
-    override fun selectTrack(track: PlayerTrack) = selection.selectTrack(track)
+    override fun selectTrack(track: PlayerTrack) {
+        reports.acted(track.kind.usageAction, track.language ?: track.label)
+        selection.selectTrack(track)
+    }
 
-    override fun turnOffSubtitles() = selection.turnOffSubtitles()
+    override fun turnOffSubtitles() {
+        reports.acted(PlayerTrackKind.TEXT.usageAction, "off")
+        selection.turnOffSubtitles()
+    }
 
     override fun automaticTrack(kind: PlayerTrackKind) = selection.automaticTrack(kind)
 
-    override fun selectAutomaticTrack(kind: PlayerTrackKind) = selection.selectAutomaticTrack(kind)
+    override fun selectAutomaticTrack(kind: PlayerTrackKind) {
+        reports.acted(kind.usageAction, "auto")
+        selection.selectAutomaticTrack(kind)
+    }
 
     override fun selectResolution(resolution: Resolution?) {
+        if (resolution != this.resolution) reports.acted("quality", resolution?.toString() ?: "auto")
         selection.selectResolution(resolution, playerTracks)
         cacheSession?.fetchResolution(resolution)
     }
@@ -854,6 +896,18 @@ internal class PhonePlayback(
 
         /** How often the seeker learns what the stream cache holds of the video. */
         const val CACHED_SAMPLE_MS = 1_000L
+    }
+}
+
+/** What the device is online through; null while it is offline. */
+private fun Context.networkType(): String? {
+    val connectivity = getSystemService(ConnectivityManager::class.java)
+    val network = connectivity?.getNetworkCapabilities(connectivity.activeNetwork) ?: return null
+    return when {
+        network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        network.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+        network.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+        else -> "other"
     }
 }
 

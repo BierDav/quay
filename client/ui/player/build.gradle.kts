@@ -10,6 +10,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":ui:shared"))
+            implementation(project(":core:telemetry"))
             api(libs.nucleus.media.player)
             implementation(libs.compose.runtime)
             implementation(libs.compose.animation)

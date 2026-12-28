@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.api.generated.models.ConnectDevice
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.connect_device_offline
@@ -497,6 +498,7 @@ internal fun ConnectDeviceMenu(
             SelectableDropdownMenuItem(
                 selected = picked,
                 onClick = {
+                    Usage.feature("connect", if (device.id == connect.identity.id) "this device" else "other device")
                     connect.pick(device)
                     onPick(device)
                 },

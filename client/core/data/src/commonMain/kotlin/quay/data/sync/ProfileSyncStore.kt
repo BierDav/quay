@@ -101,6 +101,9 @@ class ProfileSyncStore private constructor(
     /** Whether the player shows this profile the tools that create skips and contribute them to SkipDB. */
     val skipTools: ProfileSetting = ProfileSetting.skipTools(session.database, profileId, apiClient)
 
+    /** Whether the apps report how this profile uses Quay, where the server collects that. */
+    val shareUsage: ProfileSetting = ProfileSetting.shareUsage(session.database, profileId, apiClient)
+
     /** The parts of videos to skip, and setting them by hand. */
     val skips: VideoSkips = VideoSkips(session.database, apiClient)
 

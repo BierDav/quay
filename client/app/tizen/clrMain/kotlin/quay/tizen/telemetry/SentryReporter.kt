@@ -94,7 +94,7 @@ internal class SentryReporter(
     private val queue = ReportQueue(folder, config.dsn)
 
     /** Reports to be written, off the caller's thread. */
-    private val toWrite = Channel<() -> String>(WAITING, BufferOverflow.DROP_OLDEST)
+    private val toWrite = Channel<Pair<ReportKind, () -> String>>(WAITING, BufferOverflow.DROP_OLDEST)
     private val toSend = Channel<Unit>(Channel.CONFLATED)
     private val told = HashSet<String>()
 
@@ -124,9 +124,9 @@ internal class SentryReporter(
 
     private val writing = scope.launch {
         whateverHappens { names.learn() }
-        for (report in toWrite) {
+        for ((kind, report) in toWrite) {
             whateverHappens {
-                queue.add(report(), ReportKind.PLAYBACK)
+                queue.add(report(), kind)
                 toSend.trySend(Unit)
             }
         }
@@ -160,13 +160,14 @@ internal class SentryReporter(
     override fun distribution(name: String, value: Double, unit: String, attributes: Map<String, Any>) {
         val at = DateTimeOffset.UtcNow
         val who = account
-        toWrite.trySend { envelopes.metric(at, name, value, unit, attributes, who) }
+        val kind = if (isUsage(name)) ReportKind.USAGE else ReportKind.PLAYBACK
+        toWrite.trySend(kind to { envelopes.metric(at, name, value, unit, attributes, who) })
     }
 
     override fun problem(kind: String, title: String, attributes: Map<String, Any>) {
         val at = DateTimeOffset.UtcNow
         val who = account
-        toWrite.trySend { envelopes.problem(at, kind, title, attributes, who) }
+        toWrite.trySend(ReportKind.PLAYBACK to { envelopes.problem(at, kind, title, attributes, who) })
     }
 
     /**

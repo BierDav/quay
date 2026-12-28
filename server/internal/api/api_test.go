@@ -475,6 +475,12 @@ func TestProfileSettingsReplaceAutoplayForTheCallersProfileOnly(t *testing.T) {
 	if code := put(token, `{"autoplayNext":false}`); code != http.StatusNoContent || !profile("alice").SkipTools {
 		t.Fatalf("a setting left out changed: %d", code)
 	}
+	if !alice.ShareUsage {
+		t.Fatal("a new profile shares no usage data, want it on until turned off")
+	}
+	if code := put(token, `{"shareUsage":false}`); code != http.StatusNoContent || profile("alice").ShareUsage || !profile("bob").ShareUsage {
+		t.Fatalf("turning usage data off for alice alone = %d", code)
+	}
 }
 
 func TestProgressSlotIDMatchesGoldenVectors(t *testing.T) {

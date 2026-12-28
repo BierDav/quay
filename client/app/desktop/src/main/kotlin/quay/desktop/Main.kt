@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -64,6 +65,7 @@ import quay.desktop.player.NowPlaying
 import quay.desktop.player.TaoPlayerWindow
 import quay.telemetry.MacTelemetry
 import quay.telemetry.TelemetryAccount
+import quay.telemetry.Usage
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.i18n.PreferencesLanguageStore
@@ -118,6 +120,7 @@ fun main(args: Array<String>) {
         System.getProperty("quay.version"),
     )
     telemetry.setup.startSaved()
+    Usage.runsOn("macos", mapOf("os.name" to "macOS", "os.version" to System.getProperty("os.version")))
     nucleusApplication(args = args) {
         val windowState = rememberWindowState(size = DpSize(1280.dp, 820.dp))
         val driverFactory = remember { DatabaseDriverFactory() }
@@ -199,6 +202,8 @@ fun main(args: Array<String>) {
                 },
             ) {
                 LaunchedEffect(Unit) { QuayUpdates.opened() }
+                val inUse = LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(inUse) { Usage.appShown(inUse) }
                 val authState by desktopAuth.state.collectAsStateWithLifecycle()
                 val scope = rememberCoroutineScope()
                 val snackbarHostState = remember { SnackbarHostState() }
@@ -315,8 +320,9 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun DesktopAuthState.account(): TelemetryAccount? =
-    (this as? DesktopAuthState.SignedIn)?.let { TelemetryAccount(it.server, it.store.profileId.value, it.name) }
+private fun DesktopAuthState.account(): TelemetryAccount? = (this as? DesktopAuthState.SignedIn)?.let {
+    TelemetryAccount(it.server, it.store.profileId.value, it.name, it.store.shareUsage.enabled)
+}
 
 private fun Modifier.windowDragArea(onDrag: () -> Unit): Modifier = pointerInput(onDrag) {
     awaitEachGesture {
