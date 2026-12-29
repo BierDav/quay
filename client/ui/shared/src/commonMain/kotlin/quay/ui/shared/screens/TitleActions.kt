@@ -35,6 +35,7 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.card_add_to_watchlist
@@ -173,6 +174,7 @@ private class StoreTitleActions(
             } else {
                 resolve(ref)?.let { resolveTitlePlayback(store, it, name) }
             } ?: return@launch
+            Usage.found(request.titleId)
             platform.play(if (fromStart) request.copy(startPositionSeconds = 0.0) else request)
         }
     }
@@ -229,8 +231,10 @@ internal class TitlePreferenceWriter(
     suspend fun update(titleId: String, synced: () -> TitlePreference?, change: (TitlePreference) -> TitlePreference) {
         locks.getOrPut(titleId) { Mutex() }.withLock {
             val before = synced()
-            val next = change(current(titleId, before) ?: TitlePreference())
+            val was = current(titleId, before) ?: TitlePreference()
+            val next = change(was)
             put(titleId, next)?.let { done ->
+                reportChange(was, done)
                 val pending = accepted[titleId]
                 accepted[titleId] = Accepted(pending?.synced ?: before, pending?.ours.orEmpty() + done)
             }
@@ -250,6 +254,12 @@ internal class TitlePreferenceWriter(
             .map { it.key }
             .forEach(accepted::remove)
     }
+}
+
+private fun reportChange(was: TitlePreference, now: TitlePreference) {
+    if (was.watchlisted != now.watchlisted) Usage.feature("watchlist", if (now.watchlisted) "add" else "remove")
+    if (was.watched != now.watched) Usage.feature("mark_watched", if (now.watched) "watched" else "unwatched")
+    if (was.rating != now.rating) Usage.feature("rating", now.rating?.toString() ?: "none")
 }
 
 /** Saves the profile's watchlist, watched and rating state for [titleId], as the title page's buttons do. */

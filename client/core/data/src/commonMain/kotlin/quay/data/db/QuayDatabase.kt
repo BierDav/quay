@@ -18,7 +18,7 @@ import quay.data.model.TitleSummary
  * The version of the Room tables. Raise it with every change to an entity, a view or an index: Room then creates its
  * tables anew, and [follow] fills them from PowerSync's rows. Never 1, which is what PowerSync alone leaves behind.
  */
-internal const val QUAY_DATABASE_VERSION = 2
+internal const val QUAY_DATABASE_VERSION = 3
 
 /**
  * Finds a title by any word of its names, whatever its accents. It keeps where each word stands (`detail=full`, the

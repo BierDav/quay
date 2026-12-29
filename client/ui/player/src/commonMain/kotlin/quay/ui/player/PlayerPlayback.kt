@@ -90,6 +90,9 @@ interface PlayerPlayback {
     fun seekTo(positionMs: Long)
     fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
 
+    /** Told of every seek the user makes with the player's own controls, for the usage data. */
+    fun sought(fromMs: Long, toMs: Long) {}
+
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
     suspend fun preview(): PlayerPreview
 }

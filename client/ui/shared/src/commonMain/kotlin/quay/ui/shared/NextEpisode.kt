@@ -21,6 +21,7 @@ import quay.data.model.EpisodeId
 import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.shared.screens.episodeCode
 import quay.ui.shared.screens.tmdbLanguageTag
 
@@ -127,10 +128,20 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
     }
 
     /** Starts the next episode once its player accepts the handoff. */
-    fun play() {
+    fun play() = start("pressed")
+
+    private fun start(how: String) {
         val following = next ?: return
         if (!visible) return
         advanced = advance(following)
+        if (!advanced) return
+        val attributes = mapOf(
+            "action" to "next_episode",
+            "detail" to how,
+            "title.id" to following.titleId,
+            "video.id" to following.videoId,
+        )
+        Usage.happened("usage.player", attributes)
     }
 
     /** Lets the next episode start by itself, or not, on all the profile's devices. */
@@ -148,7 +159,7 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
         if (!counting) return
         val left = ((1f - countdown.value) * NextEpisodeTiming.COUNTDOWN_MS).toInt()
         countdown.animateTo(1f, tween(left, easing = LinearEasing))
-        play()
+        start("automatic")
         if (!advanced) countdown.snapTo(0f)
     }
 }
@@ -181,6 +192,7 @@ fun rememberNextEpisode(
         state.enabled = enabled
         state.advance = advance
         state.chooseAutoplay = { on ->
+            Usage.feature("autoplay", if (on) "on" else "off")
             scope.launch(start = CoroutineStart.UNDISPATCHED) { state.autoplayUnsaved = !store.autoplayNext.set(on) }
         }
     }

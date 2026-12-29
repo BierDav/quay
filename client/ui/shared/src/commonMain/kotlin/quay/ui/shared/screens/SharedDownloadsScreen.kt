@@ -61,6 +61,7 @@ import quay.data.download.DownloadStatus
 import quay.data.model.VideoId
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.downloads_cancel
@@ -268,6 +269,7 @@ fun SharedDownloadsScreen(
     val play = { item: DownloadItemUi ->
         val titleId = item.titleId
         if (titleId != null) {
+            Usage.found(titleId)
             platform.play(PlaybackRequest(titleId, item.episodeId, item.videoId, item.titleName, item.subtitle))
             item.episodeId?.let { scope.launch { keepNextFrom(platform, store, titleId, it, item.titleName) } }
         }

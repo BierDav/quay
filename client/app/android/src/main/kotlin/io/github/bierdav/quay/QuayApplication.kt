@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
 import quay.telemetry.TelemetryAccount
+import quay.telemetry.Usage
 import quay.telemetry.androidTelemetry
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.SharedPreferencesLanguageStore
@@ -64,6 +65,7 @@ class QuayApplication : Application() {
         // The app went down once none of its activities is in sight: that's when the minute to play on starts.
         registerActivityLifecycleCallbacks(
             GoingDown { down ->
+                Usage.appShown(!down)
                 if (!down) appScope.launch(Dispatchers.Main) { QuayUpdates.opened() }
                 uiStates().forEach { if (down) it.saveAndFreeze() else it.thaw() }
             },
@@ -80,6 +82,7 @@ class QuayApplication : Application() {
             PhoneDownloads.engine.resumeInterrupted()
         }
         connect.init()
+        Usage.runsOn(if (connect.isTv) "android_tv" else "android")
         if (connect.isTv) withdrawAppFunctions(this)
         syncWhileInUse()
     }
@@ -113,8 +116,9 @@ class QuayApplication : Application() {
     }
 }
 
-private fun PhoneAuthState.account(): TelemetryAccount? =
-    (this as? PhoneAuthState.SignedIn)?.let { TelemetryAccount(it.server, it.store.profileId.value, it.name) }
+private fun PhoneAuthState.account(): TelemetryAccount? = (this as? PhoneAuthState.SignedIn)?.let {
+    TelemetryAccount(it.server, it.store.profileId.value, it.name, it.store.shareUsage.enabled)
+}
 
 /**
  * Tells [onChange] true as the last started activity stops (the app went to the background, and Android may end it

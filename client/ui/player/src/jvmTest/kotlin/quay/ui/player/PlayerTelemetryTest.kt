@@ -2,8 +2,12 @@ package quay.ui.player
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.powersync.DatabaseDriverFactory
 import kotlinx.coroutines.CoroutineDispatcher
@@ -13,16 +17,25 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import quay.api.generated.models.ClientTelemetry
 import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.telemetry.Telemetry
 import quay.telemetry.TelemetryAccount
+import quay.telemetry.TelemetryAnswer
+import quay.telemetry.TelemetryApp
+import quay.telemetry.TelemetrySetup
 import quay.telemetry.TelemetrySink
+import quay.telemetry.TelemetryStore
+import quay.telemetry.Usage
 import quay.ui.shared.PlaybackRequest
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -91,6 +104,55 @@ class PlayerTelemetryTest {
         assertEquals(3, reports.metrics.size)
     }
 
+    @Test
+    fun `a viewing and what the user did in it are reported`() {
+        val reports = RecordedTelemetry()
+        val follows = scope.launch { collectUsage(reports) }
+        try {
+            runDesktopComposeUiTest(WIDTH, HEIGHT, testTimeout = 6.minutes) {
+                waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { Usage.offered.value }
+                lateinit var session: PlayerSession
+                val fake = showPlayer { session = it }
+                fake.session.ready(DURATION_MS)
+                idle(1_000L)
+                runOnIdle {
+                    session.togglePlay()
+                    session.togglePlay()
+                    session.speed = 1.5f
+                }
+                onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+                idle(3_000L)
+                // Leaving the app pauses too, which nobody pressed.
+                runOnIdle {
+                    session.pause()
+                    session.close()
+                }
+            }
+        } finally {
+            follows.cancel()
+            Telemetry.use(null)
+        }
+        val did = reports.metrics.filter { it.first == "usage.player" }.map { it.second }
+        assertEquals(listOf<Any?>("pause", "play", "speed", "seek"), did.map { it["action"] })
+        assertEquals("1.5", did[2]["detail"])
+        assertEquals("forward", did[3]["detail"])
+        val viewing = reports.metrics.single { it.first == "usage.viewing" }.second
+        assertEquals(REQUEST.titleId, viewing["title.id"])
+        assertEquals("Arrival", viewing["title.name"])
+        assertEquals(DURATION_MS / 1_000, viewing["duration_s"])
+        assertEquals(true, viewing["last"])
+    }
+
+    /** Signs in to a server that collects usage data, as the apps do. */
+    private suspend fun collectUsage(sink: TelemetrySink) = TelemetrySetup(
+        TelemetryApp.MACOS,
+        object : TelemetryStore {
+            override var saved: String? = null
+        },
+        ask = { TelemetryAnswer.Server("1", ClientTelemetry(environment = "test", macosDsn = "dsn", usage = true)) },
+        start = { sink },
+    ).follow(flowOf(TelemetryAccount("https://quay.test", "p-1", "Ada", flowOf(true))))
+
     private fun DesktopComposeUiTest.showPlayer(opened: (PlayerSession) -> Unit): FakePlayer {
         val fake = FakePlayer()
         setContent {
@@ -122,7 +184,7 @@ class PlayerTelemetryTest {
     }
 
     private class RecordedTelemetry : TelemetrySink {
-        val metrics = mutableListOf<Pair<String, Map<String, Any>>>()
+        val metrics = CopyOnWriteArrayList<Pair<String, Map<String, Any>>>()
 
         override fun distribution(name: String, value: Double, unit: String, attributes: Map<String, Any>) {
             metrics += name to attributes

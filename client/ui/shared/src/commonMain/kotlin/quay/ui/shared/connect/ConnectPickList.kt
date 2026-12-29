@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import quay.api.generated.models.ConnectCastReceiver
 import quay.api.generated.models.ConnectDevice
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.connect_airplay_kind
@@ -57,6 +58,7 @@ internal fun ConnectPickList(
             colors,
             through = throughTargets,
             onPickThrough = { target ->
+                Usage.feature("cast", "through another device")
                 through.firstOrNull { it.id == target.id }?.let { connect.castVia(it.device, it.receiver.id) }
                 onPick()
             },
@@ -64,6 +66,7 @@ internal fun ConnectPickList(
         ConnectCastMenu(
             own,
             pick = { target ->
+                Usage.feature("cast", "from this device")
                 cast?.pick(target)
                 onPick()
             },

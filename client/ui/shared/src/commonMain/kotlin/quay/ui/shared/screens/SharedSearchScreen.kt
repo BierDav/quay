@@ -51,6 +51,8 @@ import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.data.model.TitleKind
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
+import quay.telemetry.UsageSession
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.search_clear
@@ -65,6 +67,9 @@ import quay.ui.shared.restore.rememberPageQuery
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvSnapScroll
 import quay.ui.shared.tv.tvTextField
+
+/** How long the results have to stand before the search counts. */
+private const val SEARCH_SETTLED_MS = 2_000L
 
 /**
  * Search with trending titles before the first keystroke. A positive [focusRequest] focuses the field whenever it
@@ -84,6 +89,7 @@ fun SharedSearchScreen(
 ) {
     var query by rememberPageQuery()
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    val usage = remember { SearchUsage() }
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -102,6 +108,7 @@ fun SharedSearchScreen(
         loading = false
         // New results start from their top, as a fresh list would.
         gridState.requestScrollToItem(0)
+        usage.answered(trimmed, results.size)
     }
 
     ProvideTitleActions(store, platform, onOpenTitle) {
@@ -119,7 +126,10 @@ fun SharedSearchScreen(
             ) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        usage.typed()
+                        query = it
+                    },
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus).tvTextField(),
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
@@ -165,7 +175,9 @@ fun SharedSearchScreen(
                                         if (!opening) {
                                             opening = true
                                             scope.launch {
-                                                val titleId = result.titleId ?: importCatalogItem(platform, result.item)
+                                                val titleId = usage.open {
+                                                    result.titleId ?: importCatalogItem(platform, result.item)
+                                                }
                                                 opening = false
                                                 if (titleId != null) onOpenTitle(titleId)
                                             }
@@ -178,6 +190,46 @@ fun SharedSearchScreen(
                 }
             }
         }
+    }
+}
+
+/** The search on the page, as it is reported. */
+private class SearchUsage {
+    private var typed: UsageSession? = null
+    private var shown = Shown("", 0, null)
+
+    /** Someone types here now. A query that came back with the page is no search. */
+    fun typed() {
+        typed = Usage.session.value
+    }
+
+    /** The page shows the [results] for [query]; cancelled when it changes. */
+    suspend fun answered(query: String, results: Int) {
+        shown = Shown(query, results, typed)
+        // Once they stopped typing: "bre" on the way to "breaking bad" is no search.
+        delay(SEARCH_SETTLED_MS)
+        shown.searched()
+    }
+
+    /** One of the results was picked, so it was a search however short they stood; [resolve] says which title it is. */
+    suspend fun open(resolve: suspend () -> String?): String? {
+        val from = shown
+        from.searched()
+        return resolve()?.also { from.picked() }
+    }
+
+    /** Results and what for, which someone typed in [session]; only there may the query be reported. */
+    private class Shown(val query: String, val results: Int, val session: UsageSession?) {
+        private fun known() = session != null && session === Usage.session.value
+
+        fun searched() {
+            if (known()) Usage.searched(query, results)
+        }
+
+        fun picked() = Usage.picked(
+            if (query.isEmpty()) "trending" else "results",
+            query.takeIf { it.isNotEmpty() && known() },
+        )
     }
 }
 

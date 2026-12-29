@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.action_back
@@ -82,6 +83,7 @@ fun SharedCategoryScreen(
     modifier: Modifier = Modifier,
     onOpenSummary: (TitleSummary) -> Unit = { onOpenTitle(it.id.value) },
 ) {
+    val picked = { Usage.picked(source) }
     val isLocal = source == LOCAL_LIBRARY_SOURCE || source == LOCAL_WATCHLIST_SOURCE
     ProvideTitleActions(store, platform, onOpenTitle) {
         Column(
@@ -94,7 +96,10 @@ fun SharedCategoryScreen(
                 LocalCategoryGrid(
                     source = source,
                     titles = if (source == LOCAL_WATCHLIST_SOURCE) rememberWatchlist(store) else rememberLibrary(store),
-                    onOpen = onOpenSummary,
+                    onOpen = {
+                        picked()
+                        onOpenSummary(it)
+                    },
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -102,7 +107,10 @@ fun SharedCategoryScreen(
                     source = source,
                     store = store,
                     platform = platform,
-                    onOpenTitle = onOpenTitle,
+                    onOpenTitle = {
+                        picked()
+                        onOpenTitle(it)
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }

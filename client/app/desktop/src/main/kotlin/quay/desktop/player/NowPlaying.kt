@@ -79,7 +79,7 @@ private fun PlayerSession.perform(command: RemoteCommand) {
     when (command.code) {
         MacNowPlaying.PLAY -> play()
         MacNowPlaying.PAUSE -> pause()
-        MacNowPlaying.TOGGLE -> togglePlay()
+        MacNowPlaying.TOGGLE -> if (status.showsPause) pause() else play()
         MacNowPlaying.SKIP_FORWARD -> seekBy(SKIP_MS)
         MacNowPlaying.SKIP_BACKWARD -> seekBy(-SKIP_MS)
         MacNowPlaying.SEEK -> seekTo((command.value * 1_000).toLong())

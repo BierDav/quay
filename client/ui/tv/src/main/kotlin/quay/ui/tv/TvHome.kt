@@ -32,6 +32,7 @@ import quay.api.generated.models.HomeRowDTO
 import quay.data.model.TitleId
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
@@ -104,7 +105,10 @@ internal fun TvHomeScreen(
     val callbacks = HomeCallbacks(
         openTitle = onOpenTitle,
         openCatalogItem = { item -> scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) } },
-        openHero = { hero -> scope.launch { resolveHeroTitleId(platform, hero)?.let(onOpenTitle) } },
+        openHero = { hero ->
+            Usage.picked("hero")
+            scope.launch { resolveHeroTitleId(platform, hero)?.let(onOpenTitle) }
+        },
         previewStream = { videoId ->
             runCatching { platform.withApi { it.videos.startPlayback(videoId).body().streamUrl } }.getOrNull()
         },
@@ -191,7 +195,10 @@ private fun LazyListScope.homeRows(
                         progress = item.progressFraction,
                         width = LandscapeWidth,
                         aspectRatio = 16f / 9f,
-                        onClick = { callbacks.openTitle(title.id.value) },
+                        onClick = {
+                            Usage.picked("continue_watching")
+                            callbacks.openTitle(title.id.value)
+                        },
                         modifier = Modifier.restorableFocus(focus, "continue:${title.id.value}"),
                     )
                 }
@@ -241,7 +248,10 @@ private fun LazyListScope.librarySection(
                         subtitle = summary.year?.toString(),
                         width = PosterWidth,
                         aspectRatio = 2f / 3f,
-                        onClick = { callbacks.openTitle(summary.id.value) },
+                        onClick = {
+                            Usage.picked(key)
+                            callbacks.openTitle(summary.id.value)
+                        },
                         modifier = Modifier.restorableFocus(focus, prefix + summary.id.value),
                     )
                 }
@@ -260,7 +270,10 @@ private fun LazyListScope.feedRows(feed: HomeFeedState, focus: TvFocusMemory, ca
             focusKeys = row.items.map { "$rowKey:${it.kind.value}:${it.tmdbId}" },
         ) {
             itemsIndexed(row.items, key = { _, item -> "${item.kind.value}:${item.tmdbId}" }) { rank, item ->
-                TvCatalogCard(row.style, rank, item, focus, rowKey, callbacks.openCatalogItem)
+                TvCatalogCard(row.style, rank, item, focus, rowKey, onOpen = {
+                    Usage.picked(row.source)
+                    callbacks.openCatalogItem(it)
+                })
             }
         }
     }

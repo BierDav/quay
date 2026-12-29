@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.update
 import org.jetbrains.compose.resources.StringResource
 import quay.api.QuayApiClient
 import quay.api.generated.models.PairingCodeInputBody
+import quay.telemetry.Usage
 import quay.ui.resources.Res
 import quay.ui.resources.pair_failed
 import quay.ui.resources.pair_limited
@@ -47,7 +48,7 @@ class QuayPairingApprovalApi(private val platform: QuayPlatformBridge) : Pairing
     }
 
     override suspend fun approve(code: String): PairingAnswer<Unit> = call { client ->
-        answer(client.auth.approvePairing(PairingCodeInputBody(code = code)).status) {}
+        answer(client.auth.approvePairing(PairingCodeInputBody(code = code)).status) { Usage.feature("sign_in_tv") }
     }
 
     override suspend fun deny(code: String): PairingAnswer<Unit> = call { client ->

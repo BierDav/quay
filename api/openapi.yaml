@@ -187,6 +187,9 @@ components:
         tizenNoReplays:
           description: Whether the app for Samsung TVs is to send no session replays.
           type: boolean
+        usage:
+          description: Whether the apps also report what profiles watch, search for and use, unless a profile turned that off.
+          type: boolean
         webDsn:
           description: Sentry DSN of the browser app.
           type: string
@@ -1193,6 +1196,9 @@ components:
           type: string
         autoplayNext:
           description: Whether the next episode starts by itself in a show's credits.
+          type: boolean
+        shareUsage:
+          description: Whether the apps report how this profile uses Quay, where the server collects that.
           type: boolean
         skipTools:
           description: Whether the player shows the tools that create skips and contribute them to SkipDB.

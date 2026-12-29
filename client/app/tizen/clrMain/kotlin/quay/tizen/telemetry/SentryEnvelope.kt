@@ -44,6 +44,9 @@ internal class SentryAddress(dsn: String) {
 /** An exception as a report shows it. [calls] are the lines of its stack trace that start with "at", the last call first. */
 internal class ReportedException(val type: String, val message: String, val calls: List<String>)
 
+/** Whether [metric] says how a profile uses the app ([quay.telemetry.Usage]), which it does under the profile's name. */
+internal fun isUsage(metric: String): Boolean = metric.startsWith("usage.")
+
 /** [error] and what caused it. */
 internal fun reported(error: Throwable): List<ReportedException> = buildList {
     var next: Throwable? = error
@@ -75,7 +78,8 @@ internal class SentryEnvelopes(
     private val trace = id()
 
     fun metric(at: DateTimeOffset, name: String, value: Double, unit: String, attributes: Map<String, Any>, account: TelemetryAccount?): String {
-        val known = known(account)
+        val usage = isUsage(name)
+        val known = if (usage) emptyList() else known(account)
         val nameless = attributes.mapValues { (key, value) -> if (value is String && key != TITLE) withoutNames(value, known) else value }
         val all = nameless + listOfNotNull(
             "sentry.release" to release,
@@ -83,6 +87,7 @@ internal class SentryEnvelopes(
             "sentry.sdk.name" to SDK_NAME,
             "sentry.sdk.version" to version,
             account?.let { "user.id" to it.profileId },
+            account?.takeIf { usage }?.let { "user.name" to it.name },
             device.name?.let { "device.name" to it },
             device.model?.let { "device.model" to it },
             replay()?.let { "sentry.replay_id" to it },

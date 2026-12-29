@@ -116,6 +116,7 @@ import quay.data.model.resolvePlayablePivot
 import quay.data.model.toVideoProcessing
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.action_back
@@ -153,6 +154,7 @@ import quay.ui.resources.title_watched
 import quay.ui.shared.ArtworkImage
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.ReportTitleOpened
 import quay.ui.shared.ReportTitleSeed
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.connect.QuayConnect
@@ -314,6 +316,7 @@ private class TitleDownloads(
         if (videoId in active) {
             platform.removeDownload(videoId)
         } else {
+            Usage.feature("download", "film")
             platform.enqueueDownload(videoId, name, DownloadOrder(titleId))
         }
     }
@@ -325,6 +328,7 @@ private class TitleDownloads(
     fun setKeepNext(on: Boolean, pivotEpisodeId: String?) {
         platform.setSeriesTracked(titleId, on)
         onTrackedChange(on)
+        Usage.feature("keep_next", if (on) "on" else "off")
         if (!on) {
             active.keys.forEach(platform::removeDownload)
             return
@@ -347,6 +351,7 @@ private class TitleDownloads(
         if (downloads[videoId] != null) {
             platform.removeDownload(videoId)
         } else {
+            Usage.feature("download", "episode")
             val ref = episode.ref()
             platform.enqueueDownload(videoId, episodeDownloadLabel(name, ref), episodeDownloadOrder(titleId, ref))
         }
@@ -378,6 +383,7 @@ fun SharedTitleScreen(
     val hasInProgress = remember(progress) { progress.any { it.positionSeconds > 0.0 && !it.watched } }
     val artwork = title?.summary ?: summary
     val name = artwork?.let { it.name.resolve(language, it.originalTitle) }.orEmpty()
+    ReportTitleOpened(titleId, name)
     val movieVideo = remember(videos) { videos?.firstOrNull { it.episodeId == null } }
     val movieVideoId = movieVideo?.id?.value
     val nextEpisode = remember(episodes, episodeProgress) { resolveNextEpisode(episodes, episodeProgress) }
@@ -569,6 +575,7 @@ fun SharedTitleScreen(
                                 posterWidth = 128.dp,
                                 horizontalPadding = 20.dp,
                                 onSelect = { item ->
+                                    Usage.picked("recommendations")
                                     scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
                                 },
                                 modifier = Modifier.padding(vertical = 8.dp),
