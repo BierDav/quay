@@ -12,7 +12,7 @@ func (s *Episodes) RunRefresh(ctx context.Context, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
-		if updated, failed, err := s.Refresh(ctx); err != nil {
+		if updated, failed, err := s.Refresh(ctx, logger); err != nil {
 			logger.Warn("could not list the titles to refresh", "err", err)
 		} else if updated+failed > 0 {
 			logger.Info("titles refreshed", "updated", updated, "failed", failed)
@@ -27,7 +27,7 @@ func (s *Episodes) RunRefresh(ctx context.Context, logger *slog.Logger) {
 
 // Refresh fetches the titles again whose metadata is due: a day old for shows that go on, a month for the rest. One
 // that fails is due again next time.
-func (s *Episodes) Refresh(ctx context.Context) (updated, failed int, err error) {
+func (s *Episodes) Refresh(ctx context.Context, logger *slog.Logger) (updated, failed int, err error) {
 	titles, err := s.DB.Queries().ListTitlesToRefresh(ctx)
 	if err != nil {
 		return 0, 0, err
@@ -36,7 +36,13 @@ func (s *Episodes) Refresh(ctx context.Context) (updated, failed int, err error)
 		if ctx.Err() != nil {
 			break
 		}
-		if _, err := s.ImportTMDBTitle(ctx, title.Kind, title.TmdbID); err != nil {
+		// The title comes last: it is what counts as fresh.
+		_, err := s.SyncShowSeasons(ctx, title.ID)
+		if err == nil {
+			_, err = s.importTitle(ctx, title.Kind, title.TmdbID)
+		}
+		if err != nil {
+			logger.Warn("could not refresh a title", "tmdb_id", title.TmdbID, "kind", title.Kind, "err", err)
 			failed++
 			continue
 		}

@@ -170,7 +170,8 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 		Token string `json:"token"`
 	}
 	if _, err = c.send(ctx, http.MethodPost, "/login", "", login, &session); err != nil {
-		return fmt.Errorf("signing in to TheTVDB: %w", err)
+		// Not wrapped: a missing login page is no missing show.
+		return fmt.Errorf("signing in to TheTVDB: %s", err.Error())
 	}
 	c.mu.Lock()
 	c.token = session.Token

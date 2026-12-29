@@ -14,6 +14,10 @@ import (
 // and the episodes that follow its last one while the season is running. What TMDB has stays, and so does its
 // numbering: a season the two number differently is left alone.
 func complete(show tmdb.Show, en, de *tmdb.Season, others []tvdb.Episode) {
+	// Everyone numbers specials their own way.
+	if en.Number == 0 {
+		return
+	}
 	others = slices.DeleteFunc(slices.Clone(others), func(item tvdb.Episode) bool { return item.Season != en.Number })
 	slices.SortFunc(others, func(a, b tvdb.Episode) int { return cmp.Compare(a.Number, b.Number) })
 	if !sameNumbering(en.Episodes, others) {
@@ -32,10 +36,10 @@ func complete(show tmdb.Show, en, de *tmdb.Season, others []tvdb.Episode) {
 	for _, other := range others {
 		if _, listed := english[other.Number]; !listed {
 			// An earlier date means that TMDB lists the episode elsewhere, such as in another season.
-			if !running(show, en.Number) || other.Number != last+1 || other.AirDate <= lastAired {
+			if !running(show, en.Number) || other.Number != last+1 || other.AirDate == "" || other.AirDate < lastAired {
 				continue
 			}
-			last = other.Number
+			last, lastAired = other.Number, other.AirDate
 		}
 		english[other.Number] = fill(english[other.Number], other, other.En, "Episode %d")
 		german[other.Number] = fill(german[other.Number], other, other.De, "Folge %d")
@@ -91,10 +95,13 @@ func running(show tmdb.Show, season int32) bool {
 	return season > 0 && season >= newestSeason(show) && show.Status != "Ended" && show.Status != "Canceled"
 }
 
+// newestSeason is the newest one with episodes: TMDB lists the next as soon as it is announced.
 func newestSeason(show tmdb.Show) int32 {
 	newest := int32(0)
 	for _, season := range show.Seasons {
-		newest = max(newest, season.Number)
+		if season.EpisodeCount > 0 {
+			newest = max(newest, season.Number)
+		}
 	}
 	return newest
 }

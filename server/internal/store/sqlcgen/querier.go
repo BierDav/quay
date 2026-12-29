@@ -140,6 +140,7 @@ type Querier interface {
 	ListArchiveEntries(ctx context.Context, arg ListArchiveEntriesParams) ([]ListArchiveEntriesRow, error)
 	// Ready packages to look for burned-in bars in: those never checked, or all with recheck.
 	ListCropCandidates(ctx context.Context, arg ListCropCandidatesParams) ([]Video, error)
+	ListEpisodesByTMDB(ctx context.Context, tmdbID int32) ([]ListEpisodesByTMDBRow, error)
 	ListFallbackWarmEntries(ctx context.Context, arg ListFallbackWarmEntriesParams) ([]ListFallbackWarmEntriesRow, error)
 	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
 	// the first available episode of a show.

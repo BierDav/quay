@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,9 +44,10 @@ func TestTheTVDBFillsTheGapsOfTMDB(t *testing.T) {
 	replies := map[string]string{
 		"/find/tt0000060": `{"tv_results":[{"id":60}]}`,
 		"/tv/60": `{"id":60,"name":"Match","original_name":"Match","status":"Returning Series","external_ids":{"tvdb_id":600},
-			"last_episode_to_air":{"air_date":"2026-12-14"},"seasons":[{"season_number":0},{"season_number":3},{"season_number":4}]}`,
+			"last_episode_to_air":{"air_date":"2026-12-14"},"seasons":[{"season_number":0,"episode_count":9},{"season_number":3,"episode_count":3},{"season_number":4,"episode_count":2}]}`,
 		// TheTVDB numbers this season differently.
-		"/tv/60/season/3": `{"season_number":3,"episodes":[{"episode_number":1,"air_date":"2026-01-05"},{"episode_number":2,"air_date":"2026-01-12"},{"episode_number":3,"air_date":"2026-01-19"}]}`,
+		"/tv/60/season/3":       `{"season_number":3,"episodes":[{"episode_number":1,"name":"Episode 1","air_date":"2026-01-05"},{"episode_number":2,"name":"Episode 2","air_date":"2026-01-12"},{"episode_number":3,"name":"Episode 3","air_date":"2026-01-19"}]}`,
+		"/tv/60/season/3 de-DE": `{"season_number":3,"episodes":[{"episode_number":1,"name":"Folge 1","air_date":"2026-01-05"},{"episode_number":2,"name":"Folge 2","air_date":"2026-01-12"},{"episode_number":3,"name":"Folge 3","air_date":"2026-01-19"}]}`,
 		"/tv/60/season/4": `{"season_number":4,"episodes":[
 			{"episode_number":1,"name":"Episode 1","overview":"TMDB's","air_date":"2026-12-14","runtime":46},{"episode_number":2,"name":"Two","air_date":"2026-12-14"}]}`,
 		"/tv/60/season/4 de-DE": `{"season_number":4,"episodes":[
@@ -67,9 +69,8 @@ func TestTheTVDBFillsTheGapsOfTMDB(t *testing.T) {
 	others["/series/600/episodes/official/eng"] = strings.NewReplacer(`"name":"Wrong"`, `"name":null`, `"name":"Startschuss","overview":"Es geht los."`, `"name":null`,
 		`"name":"Alle mit allen?!"`, `"name":null`, `"name":"Neuer Hottie"`, `"name":null`, `"name":"TBA"`, `"name":null`,
 		`"name":"Neustart"`, `"name":null`).Replace(others["/series/600/episodes/official/deu"])
-	episodes := &catalog.Episodes{
-		DB: s, TMDB: tmdb.NewWithBaseURL("tok", serve(t, replies)), TVDB: tvdb.NewWithBaseURL("key", serve(t, others)),
-	}
+	tmdbURL := serve(t, replies)
+	episodes := &catalog.Episodes{DB: s, TMDB: tmdb.NewWithBaseURL("tok", tmdbURL), TVDB: tvdb.NewWithBaseURL("key", serve(t, others))}
 
 	slot, err := episodes.Resolve(ctx, "tt0000060", 4, 3)
 	if err != nil {
@@ -121,11 +122,11 @@ func TestTheTVDBFillsTheGapsOfTMDB(t *testing.T) {
 		}
 	}
 	// Season 3 keeps TMDB's three, and an episode without a date is not one yet.
-	if len(got) != len(want)+3 || got[[2]int32{3, 1}].De != "" {
+	if len(got) != len(want)+3 || got[[2]int32{3, 1}].De != "Folge 1" {
 		t.Errorf("episodes = %+v", got)
 	}
 
-	// Another look at the same data writes nothing.
+	// Another look at the same data writes nothing, and neither does one while TheTVDB is down after a restart.
 	written := func() (at time.Time) {
 		t.Helper()
 		if err := s.Pool().QueryRow(ctx, "SELECT max(updated_at) FROM episodes").Scan(&at); err != nil {
@@ -134,11 +135,14 @@ func TestTheTVDBFillsTheGapsOfTMDB(t *testing.T) {
 		return at
 	}
 	before := written()
-	if _, err := episodes.SyncShowSeasons(ctx, slot.TitleID); err != nil {
-		t.Fatal(err)
-	}
-	if after := written(); !after.Equal(before) {
-		t.Errorf("unchanged episodes were written at %v", after)
+	for _, source := range []*tvdb.Client{episodes.TVDB, tvdb.NewWithBaseURL("key", serve(t, nil))} {
+		episodes.TVDB = source
+		if _, err := episodes.SyncShowSeasons(ctx, slot.TitleID); err != nil {
+			t.Fatal(err)
+		}
+		if after := written(); !after.Equal(before) {
+			t.Errorf("unchanged episodes were written at %v: %+v", after, list())
+		}
 	}
 }
 
@@ -146,13 +150,14 @@ func TestRefreshTakesTheTitlesThatAreDue(t *testing.T) {
 	s := storetest.OpenTestStore(t)
 	ctx := t.Context()
 	show := func(id, status string) string {
-		return `{"id":` + id + `,"name":"Show","original_name":"Show","status":"` + status + `","seasons":[{"season_number":1}]}`
+		return `{"id":` + id + `,"name":"Show","original_name":"Show","status":"` + status + `","seasons":[{"season_number":1,"episode_count":1}]}`
 	}
 	season := `{"season_number":1,"episodes":[{"episode_number":1,"name":"One"}]}`
-	episodes := &catalog.Episodes{DB: s, TMDB: tmdb.NewWithBaseURL("tok", serve(t, map[string]string{
+	replies := map[string]string{
 		"/tv/70": show("70", "Returning Series"), "/tv/70/season/1": season,
 		"/tv/71": show("71", "Ended"), "/tv/71/season/1": season,
-	}))}
+	}
+	episodes := &catalog.Episodes{DB: s, TMDB: tmdb.NewWithBaseURL("tok", serve(t, replies))}
 	age := func(id uuid.UUID, days int) {
 		t.Helper()
 		if _, err := s.Pool().Exec(ctx, "UPDATE titles SET fetched_at = now() - make_interval(days => $2) WHERE id = $1", id, days); err != nil {
@@ -171,11 +176,19 @@ func TestRefreshTakesTheTitlesThatAreDue(t *testing.T) {
 		for _, id := range ids {
 			age(id, step.days)
 		}
-		if updated, failed, err := episodes.Refresh(ctx); err != nil || failed != 0 || updated != step.updated {
+		if updated, failed, err := episodes.Refresh(ctx, slog.New(slog.DiscardHandler)); err != nil || failed != 0 || updated != step.updated {
 			t.Errorf("after %d days: Refresh() = %d, %d, %v, want %d", step.days, updated, failed, err, step.updated)
 		}
-		if updated, _, err := episodes.Refresh(ctx); err != nil || updated != 0 {
+		if updated, _, err := episodes.Refresh(ctx, slog.New(slog.DiscardHandler)); err != nil || updated != 0 {
 			t.Errorf("a second time after %d days: %d, %v", step.days, updated, err)
+		}
+	}
+	// A season that fails leaves its show due.
+	age(ids[0], 2)
+	replies["/tv/70/season/1"] = "not JSON"
+	for range 2 {
+		if updated, failed, err := episodes.Refresh(ctx, slog.New(slog.DiscardHandler)); err != nil || updated != 0 || failed != 1 {
+			t.Errorf("with a failing season: Refresh() = %d, %d, %v, want 0, 1", updated, failed, err)
 		}
 	}
 }

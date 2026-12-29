@@ -152,7 +152,7 @@ func (s *Service) runJob(ctx context.Context, scratch string, job sqlcgen.ClaimV
 	if interrupted {
 		return recoveryErr
 	}
-	if job.State == model.VideoStateUploading && recoveryErr == nil && (errors.Is(err, errNotStreamable) || errors.Is(err, errUploadStalled)) {
+	if job.State == model.VideoStateUploading && recoveryErr == nil && (errors.Is(err, errNotStreamable) || errors.Is(err, errUploadStalled) || errors.Is(err, errNoVideo)) {
 		logger.Info("packaging the video once its upload is complete", "video_id", job.ID, "reason", err)
 		return nil
 	}

@@ -29,7 +29,7 @@ func TestResolveTakesAnEpisodeTMDBDoesNotListYet(t *testing.T) {
 			reply = `{"tv_results":[{"id":50}]}`
 		case "/tv/50":
 			reply = `{"id":50,"name":"Running","original_name":"Running","status":"` + status.Load().(string) +
-				`","seasons":[{"season_number":3},{"season_number":4}]}`
+				`","seasons":[{"season_number":3,"episode_count":1},{"season_number":4,"episode_count":2},{"season_number":5,"episode_count":0}]}`
 		case "/tv/50/season/3":
 			reply = `{"season_number":3,"episodes":[{"episode_number":1,"name":"One"}]}`
 		case "/tv/50/season/4":
