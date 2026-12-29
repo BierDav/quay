@@ -9,7 +9,6 @@ import quay.telemetry.UsageSession
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -20,7 +19,6 @@ import kotlin.uuid.Uuid
  */
 internal class ViewingUsage(
     private val subject: PlaybackSubject,
-    private val clock: TimeSource,
     private val positionMs: () -> Long,
     private val durationMs: () -> Long,
     private val details: () -> Map<String, Any>,
@@ -30,8 +28,6 @@ internal class ViewingUsage(
     private var scope: CoroutineScope? = null
     private var session: UsageSession? = allowed()
 
-    /** Since when it is measured; null if from before it was opened. */
-    private var since: TimeMark? = null
     private var playingSince: TimeMark? = null
     private var played = Duration.ZERO
     private var first = true
@@ -68,12 +64,11 @@ internal class ViewingUsage(
         val now = allowed()
         if (now === session) return
         session = now
-        since = clock.markNow()
         seeking?.cancel()
         seeking = null
         startup = null
         forget()
-        if (playingSince != null) playingSince = clock.markNow()
+        if (playingSince != null) playingSince = Usage.clock.markNow()
     }
 
     private fun allowed() = Usage.session.value?.takeIf { it.profileId == subject.profileId }
@@ -89,13 +84,13 @@ internal class ViewingUsage(
         val plays = phase == PlaybackPhase.PLAYING && !closed
         if (plays == (playingSince != null)) return
         count()
-        playingSince = if (plays) clock.markNow() else null
+        playingSince = if (plays) Usage.clock.markNow() else null
     }
 
     fun waited(wait: PlaybackWait) {
         renew()
-        // It began before that.
-        if (since?.let { wait.duration > it.elapsedNow() } == true) return
+        // It began before the profile shared it, or before that was known, as when the app starts with the player.
+        if (session?.let { wait.duration > it.since.elapsedNow() } == true) return
         when (wait) {
             is PlaybackWait.Startup -> startup = wait.duration
 
@@ -155,7 +150,7 @@ internal class ViewingUsage(
         renew()
         val since = playingSince ?: return
         played += since.elapsedNow()
-        playingSince = clock.markNow()
+        playingSince = Usage.clock.markNow()
     }
 
     /** Reports what was watched since the last piece. Paused all along, there is nothing to say until the end. */

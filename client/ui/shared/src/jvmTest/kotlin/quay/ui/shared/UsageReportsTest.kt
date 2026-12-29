@@ -17,12 +17,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import quay.api.QuayApiClient
 import quay.api.generated.models.ClientTelemetry
 import quay.telemetry.Telemetry
@@ -34,6 +36,7 @@ import quay.telemetry.TelemetrySink
 import quay.telemetry.TelemetryStore
 import quay.telemetry.Usage
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.screens.SearchUsage
 import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.USAGE_SWITCH_TAG
 import java.io.IOException
@@ -95,6 +98,26 @@ internal class UsageReportsTest : SharedScreenFixture() {
         assertEquals(emptyList(), metrics.filter { it.first == "usage.search" })
         val opened = metrics.single { it.first == "usage.title_opened" }.second
         assertEquals(listOf<Any?>("results", null), listOf("from.row", "from.query").map(opened::get))
+    }
+
+    @Test
+    fun `results that arrive after the next search was typed do not count as shared with it`() = collecting {
+        shares.value = false
+        eventually { Usage.offered.value && Usage.session.value == null }
+        val usage = SearchUsage()
+        usage.typed("private")
+        shares.value = true
+        eventually { Usage.session.value != null }
+        usage.typed("mov")
+        runBlocking {
+            usage.answered("private", 3)
+            usage.answered("mov", 1)
+        }
+        assertEquals(listOf<Any?>("mov"), metrics.filter { it.first == "usage.search" }.map { it.second["query"] })
+    }
+
+    private fun eventually(condition: () -> Boolean) = runBlocking {
+        withTimeout(20_000) { while (!condition()) delay(10) }
     }
 
     @Test

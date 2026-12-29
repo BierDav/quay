@@ -47,7 +47,7 @@ class PlaybackReports(
     durationMs: () -> Long = { 0 },
     details: () -> Map<String, Any> = { emptyMap() },
 ) {
-    private val viewing = ViewingUsage(subject, TimeSource.Monotonic, positionMs, durationMs, details)
+    private val viewing = ViewingUsage(subject, positionMs, durationMs, details)
     private val meter = PlaybackMeter(startedAt = askedAt, positionMs = positionMs) {
         reportWait(subject, it)
         viewing.waited(it)
