@@ -86,7 +86,7 @@ internal class WebPlayerExtras(
 
     @Composable
     override fun RowScope.Actions() {
-        if (!casting && (canFloat || pip.isActive)) PictureInPictureButton(pip)
+        if (!casting) PictureInPictureButton(pip)
     }
 }
 
