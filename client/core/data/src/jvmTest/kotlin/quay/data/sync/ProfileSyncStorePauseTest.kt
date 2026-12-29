@@ -121,7 +121,7 @@ class ProfileSyncStorePauseTest {
     @Test
     fun `resuming while a cancelled pause still ends the stream waits for it`() = runBlocking<Unit> {
         val dir = Files.createTempDirectory("quay-powersync-pause-cancelled-")
-        val uncaught = AtomicReference<Throwable?>()
+        val uncaught = AtomicReference<Throwable?>(null)
         val scope = CoroutineScope(
             SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, failure -> uncaught.set(failure) },
         )
