@@ -68,7 +68,7 @@ class TelemetrySetup(
             if (target != null && target != current?.server) use(null)
             Telemetry.user(account)
             if (target != null) reportTo(target)
-            if (account != null) Usage.follow(account.sharesUsage, offered = current?.usage == true)
+            if (account != null && current?.usage == true) Usage.follow(account.profileId, account.sharesUsage)
         }
 
     private suspend fun reportTo(server: String) {

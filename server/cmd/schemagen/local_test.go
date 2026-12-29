@@ -59,6 +59,7 @@ func TestResolveLocalTablesRejectsWhatIsNotSynced(t *testing.T) {
 		"no entity name":                 {titlesConfig(func(c *localTableConfig) { c.Entity = "" }), "needs an entity name"},
 		"a column that is not synced":    {titlesConfig(func(c *localTableConfig) { c.Columns = []string{"budget"} }), `"budget", which is not synced`},
 		"a column listed twice":          {titlesConfig(func(c *localTableConfig) { c.Columns = append(c.Columns, "name") }), `"name" twice`},
+		"a missing value not read":       {titlesConfig(func(c *localTableConfig) { c.Missing = map[string]string{"plot": "0"} }), `missing value for "plot"`},
 		"a search in an unknown column":  {titlesConfig(func(c *localTableConfig) { c.SearchText = []string{"plot"} }), `searches "plot"`},
 		"an index on a column not read":  {titlesConfig(func(c *localTableConfig) { c.Indexes = [][]string{{"tagline"}} }), `index on "tagline"`},
 		"an index in an unknown order":   {titlesConfig(func(c *localTableConfig) { c.Indexes = [][]string{{"year down"}} }), `index on "year down"`},

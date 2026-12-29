@@ -424,6 +424,7 @@ class PlayerSession(
             handedOver != null,
             downloaded = { stream?.downloaded == true },
             titleId = request.titleId,
+            profileId = store.profileId.value,
         ),
         positionMs = { positionMs },
         failing = { recovery.failing },
@@ -783,7 +784,9 @@ class PlayerSession(
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
     override fun togglePlay() {
-        if (status.showsPause) pause() else play()
+        val pauses = status.showsPause
+        reports.acted(if (pauses) "pause" else "play")
+        if (pauses) pause() else play()
     }
 
     /**
@@ -799,7 +802,6 @@ class PlayerSession(
         }
         val action = status.onPlay
         if (action == PlayAction.NONE) return
-        reports.acted("play")
         // Played from where it stands, that is where the user is now.
         resumeMissed = false
         wantsPlay = true
@@ -809,17 +811,17 @@ class PlayerSession(
     }
 
     override fun pause() {
-        if (status.playWhenReady) reports.acted("pause")
         wantsPlay = false
         if (startupVolume == null) player.pause()
     }
+
+    override fun sought(fromMs: Long, toMs: Long) = reports.sought(fromMs, toMs)
 
     override fun seekTo(positionMs: Long) {
         val duration = durationMs
         if (duration <= 0) return
         ended = false
         val target = positionMs.coerceIn(0, duration)
-        reports.sought(this.positionMs, target)
         // While the stream fails, the next try resumes there.
         if (recovery.failing) {
             recovery.seekTo(target)

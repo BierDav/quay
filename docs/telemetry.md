@@ -68,7 +68,9 @@ Every profile can turn it off under **Settings → Usage data**, which says what
 collected. The choice is the profile's (`profiles.share_usage`, on by default)
 and holds on all its devices. It doesn't end the reports of errors, playback and
 replays above. Nothing is kept or sent before the app knows both that the server
-collects it and that the profile shares it. Quay adds no IP addresses.
+collects it and that the profile shares it, and turning it on doesn't bring back
+what happened before. What was reported until it is turned off is still sent, also
+by an app that was offline. Quay's apps have Sentry keep no IP addresses.
 
 Whether a notice and an off switch are enough depends on where you are: these are
 named people's viewing habits and searches, and the GDPR may ask for their
@@ -81,7 +83,7 @@ consent first.
 | `usage.viewing` | seconds a video played | `viewing`, `title.*`, `video.*`, `source`, `from*`, `position_s`, `duration_s`, `percent`, `finished` (from 90 %), `startup_ms`, `stalls`, `stalled_ms`, `speed`, `file.codec`, `file.width`, `file.height`, `file.hdr` |
 | `usage.player` | something done in the player | `action` (`play`, `pause`, `seek`, `skip`, `next_episode`, `speed`, `audio`, `subtitles`, `quality`), `detail`, `position_s` |
 | `usage.title_opened` | a title's page opened | `title.id`, `title.name`, `from`, `from.row`, `from.query` |
-| `usage.search` | a search, 2 s after the last key or once a result is opened | `query`, `results`, `found` |
+| `usage.search` | a search someone typed, once its results stood for 2 s or one is opened | `query`, `results`, `found` |
 | `usage.feature` | a feature used | `feature` (`download`, `keep_next`, `watchlist`, `mark_watched`, `rating`, `connect`, `cast`, `sign_in_tv`, `assistant`, `watch_sync`, `autoplay`, `language`, `stream_cache`, `pause_on_metered`), `detail` |
 
 All have `user.id`, `user.name`, `release`, `platform` (`android`, `android_tv`,
@@ -112,8 +114,7 @@ more.
 
 Known gaps: `video.bitrate`, `network` and `cast` come from Android alone.
 What a Mac or browser hands to a receiver isn't timed. Pausing and seeking count
-in Quay's own controls, not from a media notification or another device. A skip is
-also a seek. A page browsed while the player is docked or in picture-in-picture
+in Quay's own controls, not from a media notification or another device. A page browsed while the player is docked or in picture-in-picture
 isn't timed.
 
 ## Samsung TV app

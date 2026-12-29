@@ -283,6 +283,7 @@ internal class PhonePlayback(
             handedOver != null,
             downloaded = { downloaded },
             titleId = slot.titleId,
+            profileId = slot.profileId,
         ),
         askedAt,
         { positionMs },
@@ -636,7 +637,9 @@ internal class PhonePlayback(
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
     override fun togglePlay() {
-        if (status.showsPause) pause() else play()
+        val pauses = status.showsPause
+        reports.acted(if (pauses) "pause" else "play")
+        if (pauses) pause() else play()
     }
 
     /**
@@ -651,20 +654,19 @@ internal class PhonePlayback(
         }
         val action = status.onPlay
         if (action == PlayAction.NONE) return
-        reports.acted("play")
         wantsPlay = true
         if (action == PlayAction.RESTART) player.seekTo(0)
         player.play()
     }
 
     override fun pause() {
-        if (status.playWhenReady) reports.acted("pause")
         wantsPlay = false
         player.pause()
     }
 
+    override fun sought(fromMs: Long, toMs: Long) = reports.sought(fromMs, toMs)
+
     override fun seekTo(positionMs: Long) {
-        reports.sought(this.positionMs, positionMs.coerceAtLeast(0))
         // While the stream fails, the next try resumes there.
         if (recovery.failing) {
             recovery.seekTo(positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
