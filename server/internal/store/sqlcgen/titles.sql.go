@@ -166,6 +166,51 @@ func (q *Queries) GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKi
 	return kind, err
 }
 
+const listEpisodesByTMDB = `-- name: ListEpisodesByTMDB :many
+SELECT s.number AS season_number, e.number AS episode_number, e.name, e.overview,
+    coalesce(e.air_date::text, '')::text AS air_date, e.runtime_minutes
+FROM titles t
+JOIN episodes e ON e.title_id = t.id
+JOIN seasons s ON s.id = e.season_id
+WHERE t.kind = 'show' AND t.tmdb_id = $1
+`
+
+type ListEpisodesByTMDBRow struct {
+	SeasonNumber   int32
+	EpisodeNumber  int32
+	Name           model.LocalizedText
+	Overview       model.LocalizedText
+	AirDate        string
+	RuntimeMinutes *int32
+}
+
+func (q *Queries) ListEpisodesByTMDB(ctx context.Context, tmdbID int32) ([]ListEpisodesByTMDBRow, error) {
+	rows, err := q.db.Query(ctx, listEpisodesByTMDB, tmdbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEpisodesByTMDBRow{}
+	for rows.Next() {
+		var i ListEpisodesByTMDBRow
+		if err := rows.Scan(
+			&i.SeasonNumber,
+			&i.EpisodeNumber,
+			&i.Name,
+			&i.Overview,
+			&i.AirDate,
+			&i.RuntimeMinutes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReadyEpisodesByIMDb = `-- name: ListReadyEpisodesByIMDb :many
 SELECT DISTINCT s.number AS season_number, e.number AS episode_number
 FROM titles t

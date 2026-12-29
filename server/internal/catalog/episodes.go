@@ -60,7 +60,11 @@ func (s *Episodes) Resolve(ctx context.Context, imdbID string, season, episode i
 	if showEN.ID != id || showDE.ID != id {
 		return existing, errors.New("TMDB returned mismatched metadata")
 	}
-	seasonEN, seasonDE, err := s.season(ctx, showEN, season, s.tvdbEpisodes(ctx, showEN, imdbID))
+	others, err := s.tvdbEpisodes(ctx, showEN, imdbID)
+	if err != nil {
+		return existing, err
+	}
+	seasonEN, seasonDE, err := s.season(ctx, showEN, season, others)
 	if err != nil {
 		return existing, err
 	}
@@ -103,16 +107,29 @@ func (s *Episodes) season(ctx context.Context, show tmdb.Show, number int32, oth
 	return en, de, nil
 }
 
-// tvdbEpisodes lists the show's episodes at TheTVDB. TMDB's do without them.
-func (s *Episodes) tvdbEpisodes(ctx context.Context, show tmdb.Show, imdbID string) []tvdb.Episode {
+// tvdbEpisodes lists the show's episodes at TheTVDB. While TheTVDB fails, the ones stored take their place, so what it
+// filled in before stays.
+func (s *Episodes) tvdbEpisodes(ctx context.Context, show tmdb.Show, imdbID string) ([]tvdb.Episode, error) {
 	if s.TVDB == nil {
-		return nil
+		return nil, nil
 	}
 	episodes, err := s.TVDB.Episodes(ctx, show.ExternalIDs.TVDB, cmp.Or(imdbID, show.ExternalIDs.IMDb))
-	if err != nil {
-		slog.WarnContext(ctx, "TheTVDB's episodes are missing", "tmdb_id", show.ID, "err", err)
+	if err == nil {
+		return episodes, nil
 	}
-	return episodes
+	slog.WarnContext(ctx, "TheTVDB failed, so the stored episodes stay", "tmdb_id", show.ID, "err", err)
+	stored, err := s.DB.Queries().ListEpisodesByTMDB(ctx, show.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range stored {
+		episodes = append(episodes, tvdb.Episode{
+			Season: item.SeasonNumber, Number: item.EpisodeNumber, AirDate: item.AirDate, Runtime: item.RuntimeMinutes,
+			En: tvdb.Text{Name: item.Name.En, Overview: item.Overview.En},
+			De: tvdb.Text{Name: item.Name.De, Overview: item.Overview.De},
+		})
+	}
+	return episodes, nil
 }
 
 // mayBeUnlisted reports whether episode can exist although nobody lists it:
@@ -179,7 +196,8 @@ func (s *Episodes) saveSeason(ctx context.Context, imdbID string, showEN, showDE
 }
 
 // SyncShowSeasons fetches and upserts every regular season (season_number > 0) and episode
-// for an existing show title so all seasons/episodes are visible even before download.
+// for an existing show title so all seasons/episodes are visible even before download. A season that fails leaves the
+// others to be synced.
 func (s *Episodes) SyncShowSeasons(ctx context.Context, titleID uuid.UUID) (int, error) {
 	row, err := s.DB.Queries().GetTitleByID(ctx, titleID)
 	if err != nil {
@@ -196,21 +214,28 @@ func (s *Episodes) SyncShowSeasons(ctx context.Context, titleID uuid.UUID) (int,
 	if row.ImdbID != nil {
 		imdbID = *row.ImdbID
 	}
-	others := s.tvdbEpisodes(ctx, showEN, imdbID)
+	others, err := s.tvdbEpisodes(ctx, showEN, imdbID)
+	if err != nil {
+		return 0, err
+	}
 	numbers := make([]int32, 0, len(showEN.Seasons)+1)
 	for _, summary := range showEN.Seasons {
 		numbers = append(numbers, summary.Number)
 	}
-	if next := newestSeason(showEN) + 1; slices.ContainsFunc(others, func(item tvdb.Episode) bool { return item.Season == next }) {
+	if next := newestSeason(showEN) + 1; !slices.Contains(numbers, next) && slices.ContainsFunc(others, func(item tvdb.Episode) bool { return item.Season == next }) {
 		numbers = append(numbers, next)
 	}
 	count := 0
+	var failed error
 	for _, number := range numbers {
 		if number <= 0 {
 			continue
 		}
 		seasonEN, seasonDE, err := s.season(ctx, showEN, number, others)
 		if err != nil {
+			if !errors.Is(err, tmdb.ErrNotFound) {
+				failed = errors.Join(failed, fmt.Errorf("season %d: %w", number, err))
+			}
 			continue
 		}
 		if err := s.upsertSeasonEpisodes(ctx, titleID, seasonEN, seasonDE); err != nil {
@@ -218,11 +243,21 @@ func (s *Episodes) SyncShowSeasons(ctx context.Context, titleID uuid.UUID) (int,
 		}
 		count += len(seasonEN.Episodes)
 	}
-	return count, nil
+	return count, failed
 }
 
 // ImportTMDBTitle imports a movie or show (and all its seasons/episodes) from TMDB into titles.
 func (s *Episodes) ImportTMDBTitle(ctx context.Context, kind model.TitleKind, tmdbID int32) (uuid.UUID, error) {
+	id, err := s.importTitle(ctx, kind, tmdbID)
+	if err == nil {
+		// What is missing comes with the next visit to its page.
+		_, _ = s.SyncShowSeasons(ctx, id)
+	}
+	return id, err
+}
+
+// importTitle imports a movie or show without its seasons.
+func (s *Episodes) importTitle(ctx context.Context, kind model.TitleKind, tmdbID int32) (uuid.UUID, error) {
 	if kind == model.TitleKindMovie {
 		movieEN, err := s.TMDB.GetMovie(ctx, tmdbID, "en-US")
 		if err != nil {
@@ -277,7 +312,6 @@ func (s *Episodes) ImportTMDBTitle(ctx context.Context, kind model.TitleKind, tm
 	if err != nil {
 		return uuid.Nil, err
 	}
-	_, _ = s.SyncShowSeasons(ctx, title.ID)
 	return title.ID, nil
 }
 

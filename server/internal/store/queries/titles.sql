@@ -173,6 +173,14 @@ UNION ALL
 SELECT id FROM episodes WHERE season_id = $1 AND number = $3
 LIMIT 1;
 
+-- name: ListEpisodesByTMDB :many
+SELECT s.number AS season_number, e.number AS episode_number, e.name, e.overview,
+    coalesce(e.air_date::text, '')::text AS air_date, e.runtime_minutes
+FROM titles t
+JOIN episodes e ON e.title_id = t.id
+JOIN seasons s ON s.id = e.season_id
+WHERE t.kind = 'show' AND t.tmdb_id = $1;
+
 -- name: ListReadyEpisodesByIMDb :many
 -- Archived videos remain playable even after eviction from the S3 cache.
 SELECT DISTINCT s.number AS season_number, e.number AS episode_number

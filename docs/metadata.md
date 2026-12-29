@@ -68,10 +68,12 @@ set, `complete` in `server/internal/catalog` merges the two:
 - **What TMDB has stays:** its names, plots, dates and numbers. TheTVDB's only
   replace what is empty or just "Episode 4".
 - **More episodes** come from TheTVDB only right after the last one of the newest
-  season, or as the season after it, only with a later date than everything
-  TMDB lists, and not for a show that has ended.
+  season, or as the season after it, only with a date and none earlier than
+  what TMDB lists, and not for a show that has ended.
 - **A season they number differently** is left as TMDB has it: when fewer than
   half of the episodes both know aired on the same day.
+- **While TheTVDB fails**, the stored episodes take its place, so nothing it
+  filled in before is lost.
 - **No pictures:** TheTVDB's API licence doesn't cover them.
 
 The free API key is for projects with less than $50,000 of revenue a year that
