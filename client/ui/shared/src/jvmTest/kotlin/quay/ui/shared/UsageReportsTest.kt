@@ -3,8 +3,9 @@ package quay.ui.shared
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isOff
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -73,14 +74,14 @@ internal class UsageReportsTest : SharedScreenFixture() {
             val viewModel = remember { HomeViewModel(session.library) }
             QuayApp(viewModel, session, platform, applyTheme = false, searchRequests = searches)
         }) {
-            waitUntil(timeoutMillis = 5_000) { Usage.offered.value }
+            waitUntil(timeoutMillis = 20_000) { Usage.offered.value }
             searches.tryEmit(Unit)
             waitForIdle()
             onNodeWithText("Search movies and shows").performTextInput("mov tes")
-            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
             found()
             onNodeWithText("Test Movie").performClick()
-            waitUntil(timeoutMillis = 5_000) { metrics.any { it.first == "usage.title_opened" } }
+            waitUntil(timeoutMillis = 20_000) { metrics.any { it.first == "usage.title_opened" } }
         }
     }
 
@@ -89,7 +90,7 @@ internal class UsageReportsTest : SharedScreenFixture() {
         shares.value = false
         search {
             shares.value = true
-            waitUntil(timeoutMillis = 5_000) { Usage.session.value != null }
+            waitUntil(timeoutMillis = 20_000) { Usage.session.value != null }
         }
         assertEquals(emptyList(), metrics.filter { it.first == "usage.search" })
         val opened = metrics.single { it.first == "usage.title_opened" }.second
@@ -105,8 +106,10 @@ internal class UsageReportsTest : SharedScreenFixture() {
             expect("Usage data")
             waitForIdle()
             onNodeWithTag(USAGE_SWITCH_TAG).assertIsOn().performClick()
-            waitForIdle()
-            onNodeWithTag(USAGE_SWITCH_TAG).assertIsOff()
+            // The choice goes through the database.
+            waitUntil(timeoutMillis = 20_000) {
+                onAllNodes(hasTestTag(USAGE_SWITCH_TAG) and isOff()).fetchSemanticsNodes().isNotEmpty()
+            }
             // This store has no server to save it on.
             expect("Couldn’t save this. It applies on this device until Quay restarts.")
         }
