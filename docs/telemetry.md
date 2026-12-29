@@ -98,6 +98,8 @@ measures the player.
   `continue_watching`, `watchlist`, `library`, a suggested row's source,
   `recommendations`, `results` or `trending`. A video has that of its title,
   until the app restarts.
+- **`startup_ms`** is missing when the video was asked for before the app knew that the
+  profile shares its usage, as when Android opens the player first.
 
 In Sentry:
 
