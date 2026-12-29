@@ -92,12 +92,15 @@ internal class FakePlayer : SceneHost {
         }
     }
 
-    /** The TV's player stops with an error, of one of the kinds in TvPlayer.kt. */
+    /**
+     * The TV's player stops with an error, of one of the kinds in TvPlayer.kt. As the TV's host (PlayerService.Fail) it still says where it
+     * stood: the app may read that before it hears of the error, and goes on from there.
+     */
     fun fail(kind: Int, message: String) {
         TvPlayers.deliver(
             ScenePlayerState(
                 requestId = request, phase = 4, playWhenReady = false, buffering = false, videoWidth = 0, videoHeight = 0,
-                selectedAudio = -1, selectedSubtitle = -1, volume = 1f, rate = 1f, positionMs = 0, durationMs = 0,
+                selectedAudio = -1, selectedSubtitle = -1, volume = 1f, rate = 1f, positionMs = positionMs, durationMs = DURATION_MS,
                 audioTracks = emptyArray(), subtitleTracks = emptyArray(),
                 cue = null, error = message, errorKind = kind, commandId = command, seekId = 0,
                 bufferedStartMs = 0, bufferedEndMs = 0, isLive = false, seekableStartMs = 0, seekableEndMs = 0,

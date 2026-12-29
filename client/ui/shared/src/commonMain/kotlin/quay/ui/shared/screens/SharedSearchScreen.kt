@@ -127,7 +127,7 @@ fun SharedSearchScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = {
-                        usage.typed()
+                        usage.typed(it)
                         query = it
                     },
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus).tvTextField(),
@@ -194,18 +194,19 @@ fun SharedSearchScreen(
 }
 
 /** The search on the page, as it is reported. */
-private class SearchUsage {
-    private var typed: UsageSession? = null
+internal class SearchUsage {
+    private var typed: Pair<String, UsageSession?>? = null
     private var shown = Shown("", 0, null)
 
-    /** Someone types here now. A query that came back with the page is no search. */
-    fun typed() {
-        typed = Usage.session.value
+    /** Someone typed [text]. A query that came back with the page is no search. */
+    fun typed(text: String) {
+        typed = text.trim() to Usage.session.value
     }
 
     /** The page shows the [results] for [query]; cancelled when it changes. */
     suspend fun answered(query: String, results: Int) {
-        shown = Shown(query, results, typed)
+        // Someone may type on before this is cancelled; what they type then says nothing about [query].
+        shown = Shown(query, results, typed?.takeIf { (text, _) -> text == query }?.second)
         // Once they stopped typing: "bre" on the way to "breaking bad" is no search.
         delay(SEARCH_SETTLED_MS)
         shown.searched()

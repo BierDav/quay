@@ -15,12 +15,15 @@ import quay.telemetry.TelemetryApp
 import quay.telemetry.TelemetrySetup
 import quay.telemetry.TelemetrySink
 import quay.telemetry.TelemetryStore
+import quay.telemetry.Usage
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 class ViewingUsageTest {
     private val metrics = mutableListOf<Triple<String, Double, Map<String, Any>>>()
@@ -29,11 +32,15 @@ class ViewingUsageTest {
     private val accounts = MutableStateFlow(account("1"))
 
     @AfterTest
-    fun stop() = Telemetry.use(null)
+    fun stop() {
+        Usage.clock = TimeSource.Monotonic
+        Telemetry.use(null)
+    }
 
     @Test
     fun onlyTheTimeItPlaysIsWatched() = runTest {
         val viewing = viewing()
+        advanceTimeBy(1.seconds)
         viewing.waited(PlaybackWait.Startup(800.milliseconds, WaitOutcome.PLAYED, 0, null))
         viewing.update(PlaybackPhase.PLAYING)
         advanceTimeBy(60.seconds)
@@ -63,6 +70,16 @@ class ViewingUsageTest {
                     it in setOf("title.id", "file.codec")
             },
         )
+    }
+
+    @Test
+    fun aStartFromBeforeItWasSharedIsNotMeasured() = runTest {
+        val viewing = viewing()
+        advanceTimeBy(2.seconds)
+        // Asked for as the app started, long before it knew who is signed in.
+        viewing.waited(PlaybackWait.Startup(9.seconds, WaitOutcome.PLAYED, 0, null))
+        viewing.close()
+        assertFalse("startup_ms" in metrics.single().third)
     }
 
     @Test
@@ -136,6 +153,7 @@ class ViewingUsageTest {
     private fun account(profileId: String) = TelemetryAccount("https://a.example", profileId, "Alice", shares)
 
     private fun TestScope.viewing(): ViewingUsage {
+        Usage.clock = testTimeSource
         val setup = TelemetrySetup(
             TelemetryApp.WEB,
             object : TelemetryStore {
@@ -148,7 +166,6 @@ class ViewingUsageTest {
         runCurrent()
         return ViewingUsage(
             PlaybackSubject("v-1", "Alien", null, titleId = "t-1", profileId = "1"),
-            testTimeSource,
             { position },
             { 100_000L },
             { mapOf("file.codec" to "hevc") },
