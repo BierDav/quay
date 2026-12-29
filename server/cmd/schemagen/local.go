@@ -31,6 +31,8 @@ type localTableConfig struct {
 	Columns    []string   `yaml:"columns"`
 	SearchText []string   `yaml:"search_text"`
 	Indexes    [][]string `yaml:"indexes"`
+	// Missing overrides what a column is in a row synced before the column existed, as SQL; else it is PostgreSQL's default.
+	Missing map[string]string `yaml:"missing"`
 }
 
 // localColumn is one column of a Room table together with the SQL that reads it from PowerSync's row.
@@ -143,7 +145,16 @@ func resolveLocalTable(source resolvedTable, cfg localTableConfig) (localTable, 
 			return localTable{}, fmt.Errorf("local table %q lists %q twice", source.Name, name)
 		}
 		seen[name] = true
-		table.Columns = append(table.Columns, newLocalColumn(column))
+		local := newLocalColumn(column)
+		if missing, ok := cfg.Missing[name]; ok {
+			local.Default = missing
+		}
+		table.Columns = append(table.Columns, local)
+	}
+	for name := range cfg.Missing {
+		if !seen[name] {
+			return localTable{}, fmt.Errorf("local table %q has a missing value for %q, which it does not read", source.Name, name)
+		}
 	}
 	if len(cfg.SearchText) > 0 {
 		column, err := newSearchColumn(source.Name, cfg.SearchText, byName)

@@ -22,6 +22,7 @@ import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.sync.ProfileSyncStore
 import quay.player.PlaybackStatus
+import quay.telemetry.Usage
 import quay.ui.i18n.LanguageMapping
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.assistant.AskedProfile
@@ -73,8 +74,14 @@ internal class Assistant(private val app: QuayApplication) {
     private val language get() = LanguageMapping
         .resolve(app.languageSettings.selectedTag.value, Locale.getDefault().toLanguageTag()).contentLanguage
 
+    /** Someone asked for [action]. Reported only for the open profile: [store] may be another one's. */
+    private fun used(action: String, store: ProfileSyncStore) {
+        if (store === openStore()) Usage.feature("assistant", action)
+    }
+
     suspend fun search(query: String, profile: String?): LibrarySearchResult = answer(profile) { store ->
         val found = store.searchLibrary(query, store.catchUpTime())
+        used("search", store)
         if (found.isEmpty()) TitleChoice.NoSuchTitle.orThrow(query, language)
         LibrarySearchResult(found.map { it.asLibraryTitle(language) })
     }
@@ -87,6 +94,7 @@ internal class Assistant(private val app: QuayApplication) {
         device: String?,
         profile: String?,
     ): PlaybackStart = start(profile, device) { store ->
+        used("play", store)
         // Named first: a device that isn't there says so before anything is looked up.
         val place = device?.let { placeCalled(it, store) }
         store.catchUp(store.catchUpTime())
@@ -96,6 +104,7 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     suspend fun goOn(device: String?, profile: String?): PlaybackStart = start(profile, device) { store ->
+        used("continue", store)
         val place = device?.let { placeCalled(it, store) }
         when (val current = currentOrNull(store)) {
             null -> goOnWithLast(store, place)
@@ -169,6 +178,7 @@ internal class Assistant(private val app: QuayApplication) {
         answer(profile, device) { store -> current(store, device).now(store) }
 
     suspend fun pause(device: String?, profile: String?): NowPlaying = answer(profile, device) { store ->
+        used("pause", store)
         val current = current(store, device)
         when (current) {
             is Current.Here -> {
@@ -182,6 +192,7 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     suspend fun resume(device: String?, profile: String?): NowPlaying = answer(profile, device) { store ->
+        used("resume", store)
         val current = current(store, device, toResume = true)
         val plays = when (current) {
             is Current.Here -> current.playback.playOn()
@@ -196,6 +207,7 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     suspend fun stop(device: String?, profile: String?): NowPlaying = answer(profile, device) { store ->
+        used("stop", store)
         val current = current(store, device)
         val before = current.now(store)
         val stopped = when (current) {

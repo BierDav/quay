@@ -52,10 +52,13 @@ import quay.data.model.PlayableVideo
 import quay.data.model.ShowEpisode
 import quay.data.model.TitleKind
 import quay.data.model.VideoProcessing
+import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.ReportTitleOpened
 import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.restore.rememberPageSeason
@@ -119,10 +122,11 @@ internal fun TvTitleScreen(
     val data = rememberTitleScreenData(titleId, session.store, session.library)
     val platform = session.platform
     val language = contentLanguage()
-    val scope = rememberCoroutineScope()
+    val openRecommendation = rememberOpenRecommendation(platform, onOpenTitle)
     val summary = data.title?.summary
     val name = summary?.let { it.name.resolve(language, it.originalTitle) }.orEmpty()
     val show = summary?.kind == TitleKind.SHOW
+    ReportTitleOpened(titleId, name)
     val episodeProgress = remember(data.progress) {
         data.progress.mapNotNull { row -> row.episodeId?.let { it to row } }.toMap()
     }
@@ -210,7 +214,7 @@ internal fun TvTitleScreen(
                                 subtitle = item.year?.toString(),
                                 width = 124.dp,
                                 aspectRatio = 2f / 3f,
-                                onClick = { scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) } },
+                                onClick = { openRecommendation(item) },
                                 modifier = Modifier.restorableFocus(focus, "more:${item.kind.value}:${item.tmdbId}"),
                             )
                         }
@@ -218,6 +222,18 @@ internal fun TvTitleScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun rememberOpenRecommendation(
+    platform: QuayPlatformBridge,
+    onOpenTitle: (String) -> Unit,
+): (CatalogItemDTO) -> Unit {
+    val scope = rememberCoroutineScope()
+    return { item ->
+        Usage.picked("recommendations")
+        scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
     }
 }
 

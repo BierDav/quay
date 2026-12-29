@@ -278,7 +278,10 @@ fun PlayerScaffold(
     LaunchedEffect(editing) { if (editing) hud.keepUp() }
     SideEffect {
         hud.editing = editing
-        hud.onSought = { from, to -> skips?.sought(from, to) }
+        hud.onSought = { from, to ->
+            playback.sought(from, to)
+            skips?.sought(from, to)
+        }
     }
     var showRemaining by remember { mutableStateOf(false) }
     val haze = rememberHazeState()

@@ -27,9 +27,14 @@ class ProfileSetting private constructor(
     private val api: QuayApiClient?,
     private val read: (ProfileEntity?) -> Boolean,
     private val change: (Boolean) -> PutProfileSettingsInputBody,
+    /** Whether turning it off here holds until a synced row says so too, whatever else of the profile changes. */
+    private val offHolds: Boolean = false,
 ) {
-    /** What was chosen on this device, which counts while the synced row is still [at] the revision it was then. */
-    private class Choice(val enabled: Boolean, val at: Instant?)
+    /**
+     * What was chosen on this device, which counts while the synced row is still [at] the revision it was then. With
+     * [offHolds] turning it off counts until the row is at the revision that [took] it.
+     */
+    private class Choice(val enabled: Boolean, val at: Instant?, val took: Instant? = null)
 
     private val chosen = MutableStateFlow<Choice?>(null)
     private val saving = Mutex()
@@ -37,7 +42,24 @@ class ProfileSetting private constructor(
     /** The setting now: a choice made here counts at once. */
     val enabled: Flow<Boolean> = database.watch { profiles().watch(profileId) }
         .combine(chosen) { synced, choice ->
-            if (choice != null && choice.at == synced?.updatedAt) choice.enabled else read(synced)
+            when {
+                choice == null -> read(synced)
+
+                choice.at == synced?.updatedAt -> choice.enabled
+
+                offHolds && !choice.enabled -> {
+                    val at = synced?.updatedAt
+                    // An older row that is still to be read says off for an earlier choice.
+                    val newer = at != null && (choice.at == null || at > choice.at)
+                    if (choice.took == null && newer && !read(synced)) {
+                        chosen.compareAndSet(choice, Choice(false, choice.at, took = at))
+                    }
+                    // From then on a later choice from another device counts again.
+                    choice.took != null && at != null && at >= choice.took && read(synced)
+                }
+
+                else -> read(synced)
+            }
         }
         .distinctUntilChanged()
 
@@ -77,6 +99,19 @@ class ProfileSetting private constructor(
             api,
             read = { it?.skipTools == true },
             change = { PutProfileSettingsInputBody(skipTools = it) },
+        )
+
+        /**
+         * Whether the apps report how this profile uses Quay, where the server collects that. On until turned off, but
+         * only once the row is there to say so.
+         */
+        fun shareUsage(database: LocalDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
+            database,
+            profileId,
+            api,
+            read = { it?.shareUsage == true },
+            change = { PutProfileSettingsInputBody(shareUsage = it) },
+            offHolds = true,
         )
     }
 }

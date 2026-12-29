@@ -11,6 +11,7 @@ android {
 
 dependencies {
     implementation(project(":ui:shared"))
+    implementation(project(":core:telemetry"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.coil.compose)
     implementation(libs.compose.runtime)

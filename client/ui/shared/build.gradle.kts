@@ -37,6 +37,7 @@ kotlin {
             api(project(":core:data"))
             api(project(":core:player"))
             api(project(":core:ui"))
+            implementation(project(":core:telemetry"))
             // api: the TV build shows the same paged lists.
             api(libs.paging.compose)
             implementation(libs.powersync.core)

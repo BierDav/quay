@@ -40,7 +40,7 @@ and fall back to the other, then to the original title.
 | `video_masters` | `video_id`, `package_prefix`, `master_playlist`, `retry_at` | the master playlist a package plays with, once checked, or when to try again ([Master playlist](#master-playlist)); not synced |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
-| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `autoplay_next`, `skip_tools`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
+| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `autoplay_next`, `skip_tools`, `share_usage`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
 | `progress` | `id`, `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
 

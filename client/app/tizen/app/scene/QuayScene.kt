@@ -15,6 +15,7 @@ import org.jetbrains.skia.Canvas
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
 import quay.data.sync.syncWhileInUse
+import quay.telemetry.Usage
 import quay.tizen.FailurePage
 import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
@@ -146,6 +147,7 @@ private class QuayApplication(env: SceneEnvironment, model: String?) {
         installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))
         scope.launch { profiles.syncWhileInUse(shown) { host.log(LOG_WARN, "quay: could not pause or resume the sync: ${describe(it)}") } }
         scope.launch { telemetry.follow(auth.state) }
+        scope.launch { shown.collect { Usage.appShown(it) } }
         scope.launch { auth.state.collect { host.log(LOG_INFO, "quay: ${describe(it)}") } }
     }
 

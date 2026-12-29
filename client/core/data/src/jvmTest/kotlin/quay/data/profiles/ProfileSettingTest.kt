@@ -74,6 +74,42 @@ class ProfileSettingTest {
         assertFalse(store.skipTools.enabled.first(), "another device turned them off again")
     }
 
+    @Test
+    fun `usage data is shared until turned off, but not before the profile is known`() = withStore { store ->
+        assertFalse(store.shareUsage.enabled.first(), "no profile row yet")
+        store.sync(true)
+        assertFalse(store.shareUsage.enabled.first(), "a row synced before there was the setting")
+        store.syncShare(true)
+        assertTrue(store.shareUsage.enabled.first())
+        store.syncShare(false)
+        assertFalse(store.shareUsage.enabled.first())
+    }
+
+    @Test
+    fun `turning usage data off holds until sync has it, whatever else changes`() = withStore { store ->
+        store.syncShare(true)
+        store.shareUsage.enabled.test {
+            assertTrue(awaitItem())
+            answer.set(HttpStatusCode.ServiceUnavailable)
+            assertFalse(store.shareUsage.set(false))
+            assertFalse(awaitItem())
+            assertEquals(listOf("PUT /v1/me/settings {\"shareUsage\":false}"), requests)
+            store.syncShare(true)
+            assertFalse(store.shareUsage.enabled.first(), "another setting's change synced")
+            store.syncShare(false)
+            assertFalse(store.shareUsage.enabled.first())
+            store.syncShare(true)
+            assertTrue(awaitItem(), "turned on again on another device")
+        }
+    }
+
+    private suspend fun ProfileSyncStore.syncShare(on: Boolean) {
+        powerSync.execute(
+            "INSERT OR REPLACE INTO profiles (id, username, share_usage, updated_at) VALUES (?, 'ada', ?, ?)",
+            listOf(TEST_PROFILE.value, if (on) 1L else 0L, "2026-12-23 01:00:0${revision++}+00"),
+        )
+    }
+
     /** Brings the profile's row as sync does, at a new revision; null is a server that has no such setting. */
     private suspend fun ProfileSyncStore.sync(autoplay: Boolean?) {
         powerSync.execute(

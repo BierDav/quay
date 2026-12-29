@@ -324,11 +324,13 @@ class PlayerSession(
     override fun selectTrack(track: PlayerTrack) {
         val chosen = track.key as? MediaTrack ?: return
         reports.asked(StallCause.TRACK)
+        reports.acted(track.kind.usageAction, track.language ?: track.label)
         chosenTracks[chosen.type] = TrackChoice(chosen.language, chosen.label)
         player.selectTrack(chosen)
     }
 
     override fun turnOffSubtitles() {
+        reports.acted(PlayerTrackKind.TEXT.usageAction, "off")
         chosenTracks[TrackType.TEXT] = null
         player.clearTrackSelection(TrackType.TEXT)
     }
@@ -357,6 +359,7 @@ class PlayerSession(
         if (resolution == this.resolution) return
         this.resolution = resolution
         reports.asked(StallCause.TRACK)
+        reports.acted("quality", resolution?.toString() ?: "auto")
         if (stream?.resolutions.isNullOrEmpty() && reopenMs == null) holdResolution() else reopen(standsAt())
     }
 
@@ -386,6 +389,7 @@ class PlayerSession(
     override var speed: Float
         get() = player.playbackSpeed
         set(value) {
+            if (value != player.playbackSpeed) reports.acted("speed", value.toString())
             player.playbackSpeed = value
         }
 
@@ -412,12 +416,24 @@ class PlayerSession(
 
     /** Tells telemetry how long the stream takes to start, and of every stall and failure after. */
     private val reports = PlaybackReports(
-        PlaybackSubject(request.videoId, request.title, request.subtitle, request.trailer, handedOver != null) {
-            stream?.downloaded == true
-        },
+        PlaybackSubject(
+            request.videoId,
+            request.title,
+            request.subtitle,
+            request.trailer,
+            handedOver != null,
+            downloaded = { stream?.downloaded == true },
+            titleId = request.titleId,
+            profileId = store.profileId.value,
+        ),
         positionMs = { positionMs },
         failing = { recovery.failing },
+        durationMs = { durationMs },
+        details = { player.playback.run { usageDetails(stored, videoWidth, videoHeight, speed) } },
     )
+
+    /** What is known of the video's file, for [reports]. */
+    private var stored: VideoDetail? = null
 
     /** The URL of the stream that plays, once it opened; for handing it on to a Cast receiver. */
     val streamUrl: String? get() = stream?.shareUrl
@@ -469,6 +485,7 @@ class PlayerSession(
                 if (url != null) store.thumbnails(url)?.let { thumbnails = it }
             }
         }
+        if (!trailer) scope.launch { stored = video() }
         reports.follow(scope) { PlaybackReading(status.phase, status.playWhenReady, showsVideo, atLiveEdge()) }
         // AVPlayer can stay buffering without reporting an error. Reset the timer on progress or pause.
         scope.launch {
@@ -767,7 +784,9 @@ class PlayerSession(
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
     override fun togglePlay() {
-        if (status.showsPause) pause() else play()
+        val pauses = status.showsPause
+        reports.acted(if (pauses) "pause" else "play")
+        if (pauses) pause() else play()
     }
 
     /**
@@ -795,6 +814,8 @@ class PlayerSession(
         wantsPlay = false
         if (startupVolume == null) player.pause()
     }
+
+    override fun sought(fromMs: Long, toMs: Long) = reports.sought(fromMs, toMs)
 
     override fun seekTo(positionMs: Long) {
         val duration = durationMs

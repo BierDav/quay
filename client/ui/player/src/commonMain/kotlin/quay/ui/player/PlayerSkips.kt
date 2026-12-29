@@ -27,6 +27,7 @@ import quay.data.sync.ProfileSyncStore
 import quay.data.video.SkipContribution
 import quay.data.video.VideoSkip
 import quay.data.video.VideoSkips
+import quay.telemetry.Usage
 
 /** What a skip of this kind is called; the credits are SkipDB's outro. */
 internal val MarkerKind.label: String
@@ -144,7 +145,11 @@ class PlayerSkips internal constructor(
 
     /** Skips to the end of what plays now. */
     internal fun skip() {
-        current?.let { playback.seekTo(it.endMs) }
+        current?.let {
+            val attributes = mapOf("action" to "skip", "detail" to it.kind.name.lowercase(), "video.id" to videoId)
+            Usage.happened("usage.player", attributes)
+            playback.seekTo(it.endMs)
+        }
     }
 
     /** Shows the tools, or not, on all the profile's devices. */

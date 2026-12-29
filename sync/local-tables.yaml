@@ -59,7 +59,9 @@ tables:
       - [path]
   profiles:
     entity: ProfileEntity
-    columns: [autoplay_next, skip_tools, updated_at]
+    columns: [autoplay_next, skip_tools, share_usage, updated_at]
+    # Until sync brings the choice, nothing is shared.
+    missing: {share_usage: "0"}
   progress:
     entity: WatchProgress
     columns: [profile_id, title_id, episode_id, position_seconds, duration_seconds, watched, updated_at]
