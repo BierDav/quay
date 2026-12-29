@@ -158,7 +158,7 @@ internal fun telemetryTests() {
                     val metric = sentry.item("trace_metric").getValue("items").jsonArray.single().jsonObject
                     val attributes = metric.getValue("attributes").jsonObject
                     assertEquals("alice in wonderland", attributes.at("query", "value"))
-                    assertEquals("alice", attributes.at("user.name", "value")?.lowercase())
+                    assertEquals("Alice Ö.", attributes.at("user.name", "value"))
                 }
             }
         }

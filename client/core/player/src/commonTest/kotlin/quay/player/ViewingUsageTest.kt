@@ -110,7 +110,9 @@ class ViewingUsageTest {
         advanceTimeBy(1.seconds)
         shares.value = true
         runCurrent()
-        advanceTimeBy(30.seconds)
+        advanceTimeBy(1.seconds)
+        viewing.waited(PlaybackWait.Stall(2.seconds, WaitOutcome.PLAYED, 0, StallCause.REBUFFER, 0))
+        advanceTimeBy(29.seconds)
         viewing.close()
         val (name, seconds, attributes) = metrics.single()
         assertEquals("usage.viewing" to 30.0, name to seconds)

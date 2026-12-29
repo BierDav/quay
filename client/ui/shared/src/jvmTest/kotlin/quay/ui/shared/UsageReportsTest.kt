@@ -1,6 +1,7 @@
 package quay.ui.shared
 
 import androidx.compose.runtime.remember
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -16,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -42,9 +44,25 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 internal class UsageReportsTest : SharedScreenFixture() {
     private val metrics = CopyOnWriteArrayList<Pair<String, Map<String, Any>>>()
+    private val shares = MutableStateFlow(true)
 
     @Test
-    fun `a search and the title opened from it are reported with where they came from`() = collecting {
+    fun `a search and the title opened from it are reported with where they came from`() {
+        search()
+        val search = metrics.single { it.first == "usage.search" }.second
+        assertEquals("mov tes" to 1, search["query"] to search["results"])
+        val opened = metrics.single { it.first == "usage.title_opened" }.second
+        assertEquals(listOf<Any?>(MOVIE, "Test Movie"), listOf(opened["title.id"], opened["title.name"]))
+        assertEquals(
+            listOf<Any?>("search", "results", "mov tes"),
+            listOf("from", "from.row", "from.query").map(opened::get),
+        )
+        val screens = metrics.filter { it.first == "usage.screen" }.map { it.second["screen"] }.distinct()
+        assertEquals(listOf<Any?>("home", "search"), screens.take(2))
+    }
+
+    /** Searches the library and opens what it finds, with [found] in between. */
+    private fun search(found: ComposeUiTest.() -> Unit = {}) = collecting {
         val offline = MockEngine.create {
             dispatcher = Dispatchers.Unconfined
             addHandler { throw IOException("offline") }
@@ -60,19 +78,22 @@ internal class UsageReportsTest : SharedScreenFixture() {
             waitForIdle()
             onNodeWithText("Search movies and shows").performTextInput("mov tes")
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
+            found()
             onNodeWithText("Test Movie").performClick()
             waitUntil(timeoutMillis = 5_000) { metrics.any { it.first == "usage.title_opened" } }
         }
-        val search = metrics.single { it.first == "usage.search" }.second
-        assertEquals("mov tes" to 1, search["query"] to search["results"])
+    }
+
+    @Test
+    fun `a search typed while nothing is shared stays private`() {
+        shares.value = false
+        search {
+            shares.value = true
+            waitUntil(timeoutMillis = 5_000) { Usage.session.value != null }
+        }
+        assertEquals(emptyList(), metrics.filter { it.first == "usage.search" })
         val opened = metrics.single { it.first == "usage.title_opened" }.second
-        assertEquals(listOf<Any?>(MOVIE, "Test Movie"), listOf(opened["title.id"], opened["title.name"]))
-        assertEquals(
-            listOf<Any?>("search", "results", "mov tes"),
-            listOf("from", "from.row", "from.query").map(opened::get),
-        )
-        val screens = metrics.filter { it.first == "usage.screen" }.map { it.second["screen"] }.distinct()
-        assertEquals(listOf<Any?>("home", "search"), screens.take(2))
+        assertEquals(listOf<Any?>("results", null), listOf("from.row", "from.query").map(opened::get))
     }
 
     @Test
@@ -113,7 +134,7 @@ internal class UsageReportsTest : SharedScreenFixture() {
             },
             start = { Recorder() },
         )
-        scope.launch { setup.follow(flowOf(TelemetryAccount("https://quay.test", PROFILE, "Ada", flowOf(true)))) }
+        scope.launch { setup.follow(flowOf(TelemetryAccount("https://quay.test", PROFILE, "Ada", shares))) }
         Usage.appShown(true)
         try {
             test()

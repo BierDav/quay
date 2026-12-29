@@ -49,7 +49,9 @@ class ProfileSetting private constructor(
 
                 offHolds && !choice.enabled -> {
                     val at = synced?.updatedAt
-                    if (choice.took == null && at != null && !read(synced)) {
+                    // An older row that is still to be read says off for an earlier choice.
+                    val newer = at != null && (choice.at == null || at > choice.at)
+                    if (choice.took == null && newer && !read(synced)) {
                         chosen.compareAndSet(choice, Choice(false, choice.at, took = at))
                     }
                     // From then on a later choice from another device counts again.
