@@ -6,7 +6,6 @@ other apps stays as it is.
    "false". Fails when a Boolean or a floating-point number becomes text another way, so a new API can't bring that back.
 2. WORKAROUNDS: shared files DotKt can't compile yet, each with the bug's name, and one that ends the app on every platform.
    Only for bugs that stop the build or the app. Delete an entry once its bug is fixed; a changed source line fails here instead of being skipped.
-3. TEXTS: what Android TV's screens say, or do with text, that isn't right on a Samsung TV.
 """
 import re
 import shutil
@@ -61,17 +60,6 @@ WORKAROUNDS = [
 """),
 ]
 
-# (file, why, old, new)
-TEXTS = [
-    ("ui/tv/src/main/kotlin/quay/ui/tv/TvSignIn.kt", "without an address no page can open yet, and then a code shows",
-     """                    "Sign in with your Quay account. The server's sign-in page opens here; " +
-                        "use the remote to fill it in.",
-""",
-     """                    "Sign in with your Quay account. Enter your server's address; " +
-                        "this screen then shows a code to approve on your phone or computer.",
-"""),
-]
-
 
 def adapt_client():
     source, target = CLIENT / "core/api/build/generated/openapi/src/commonMain/kotlin", TARGET / "openapi"
@@ -114,4 +102,3 @@ def apply(what, replacements):
 shutil.rmtree(TARGET, ignore_errors=True)
 adapt_client()
 apply("Workaround", WORKAROUNDS)
-apply("Text", TEXTS)

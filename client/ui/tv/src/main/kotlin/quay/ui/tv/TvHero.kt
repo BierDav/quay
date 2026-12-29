@@ -45,6 +45,9 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import quay.api.generated.models.HeroItemDTO
 import quay.player.PreviewPlayerSurface
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.hero_explore
 import quay.ui.shared.screens.TitleLogoImage
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tmdbLogoUrl
@@ -138,7 +141,7 @@ internal fun TvHeroCarousel(
                 modifier = Modifier.restorableFocus(focus, HOME_INITIAL_FOCUS),
                 contentPadding = TvButtonWithIconPadding,
             ) {
-                Text("Explore", Modifier.padding(end = 8.dp))
+                Text(quayString(Res.string.hero_explore), Modifier.padding(end = 8.dp))
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, Modifier.size(20.dp))
             }
         }

@@ -140,13 +140,9 @@ The property also works as an environment variable, and `tizen-app.yml` asks for
   default arguments in the assembly that calls, where the library's internal ones can't be reached (tmyt/dotkt#2723).
 - **`TvOwnPages`** (ui/shared) switches off what `TvRemoteScope` does for the shared pages: a key comes to what has focus first, there is no
   ring and no scrolling of its own. Only the remote's Back and the player's controls stay as they are.
-- **`eng/adapt-sources.py`** changes two things in the TV build's copy: one line for a DotKt bug, and the text that tells people without a
-  server's address to fill in the sign-in page with the remote.
+- **`TizenTvSignIn`** supplies instructions for entering a server address and approving a code on another device.
 
-What the shared pages have and Android TV's don't:
-
-- on Home the button that plays the first picture's title at once, its ratings, and a page for each row of the feed;
-- translations of several texts, which are English in `ui/tv`.
+The shared pages also have a button on Home that plays the first picture's title at once, its ratings, and a page for each row of the feed.
 
 The title page uses the same watchlist, like, dislike and watched actions and the same ratings as Android TV.
 Focus follows the selected button when the row scrolls and returns to it from the episodes.
@@ -316,7 +312,7 @@ version that `gradle/libs.versions.toml` names, from the archive that Gradle has
 - **Without a translation** a text is in the English that is built in. The page after an error always is, and so is all that is
   written in the code instead of `strings.xml`.
 - **The catalogue must be main's.** The TV asks for translations of exactly the texts it was built with, named by a digest that Gradle
-  computes from `strings.xml`, and only main's builds upload theirs. With texts that main never had, all of the app would be English.
+  computes from `strings.xml`, and Schmäh reads main's catalog.json. With texts that main never had, all of the app would be English.
   So new texts go to main first; `eng/check-texts.sh` compares the file with main's history, and "Texts are main's" in the TV app's
   workflow fails otherwise.
 

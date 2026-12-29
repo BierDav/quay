@@ -41,9 +41,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import org.jetbrains.compose.resources.StringResource
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.app_name
+import quay.ui.resources.pair_approve
 import quay.ui.resources.sign_in_back
+import quay.ui.resources.tv_loading
 import quay.ui.resources.tv_pair_declined
 import quay.ui.resources.tv_pair_here
 import quay.ui.resources.tv_pair_qr
@@ -52,6 +56,9 @@ import quay.ui.resources.tv_pair_starting
 import quay.ui.resources.tv_pair_step_app
 import quay.ui.resources.tv_pair_step_open
 import quay.ui.resources.tv_pair_unreachable
+import quay.ui.resources.tv_server
+import quay.ui.resources.tv_sign_in_body
+import quay.ui.resources.tv_use_server
 import quay.ui.shared.pairing.QrCodeImage
 import quay.ui.shared.pairing.TvPairing
 import quay.ui.shared.pairing.shortAddress
@@ -66,6 +73,8 @@ private const val SERVER_FOCUS = "server"
  * outside this screen.
  */
 interface TvSignIn {
+    val instructions: StringResource get() = Res.string.tv_sign_in_body
+
     fun start(server: String)
 
     fun useServer(server: String) = Unit
@@ -91,20 +100,19 @@ internal fun TvSignInScreen(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Quay", style = MaterialTheme.typography.displayMedium)
+            Text(quayString(Res.string.app_name), style = MaterialTheme.typography.displayMedium)
             if (pairing != null) {
                 TvPairingPanel(pairing)
             } else {
                 Text(
-                    "Sign in with your Quay account. The server's sign-in page opens here; " +
-                        "use the remote to fill it in.",
+                    quayString(signIn.instructions),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Server", style = MaterialTheme.typography.labelLarge)
+            Text(quayString(Res.string.tv_server), style = MaterialTheme.typography.labelLarge)
             TvTextField(
                 value = address,
                 onValueChange = { address = it },
@@ -116,12 +124,12 @@ internal fun TvSignInScreen(
             }
             if (address.trim().trimEnd('/') != server) {
                 // A new address shows its own code once it is in use; signing in below uses it too.
-                TvButton(onClick = { signIn.useServer(address) }) { Text("Use this server") }
+                TvButton(onClick = { signIn.useServer(address) }) { Text(quayString(Res.string.tv_use_server)) }
             }
             TvButton(
                 onClick = { signIn.start(address) },
                 modifier = Modifier.restorableFocus(focus, SIGN_IN_FOCUS),
-            ) { Text(if (pairing != null) quayString(Res.string.tv_pair_here) else "Sign in") }
+            ) { Text(quayString(if (pairing != null) Res.string.tv_pair_here else Res.string.pair_approve)) }
             onBack?.let { TvButton(onClick = it) { Text(quayString(Res.string.sign_in_back)) } }
         }
     }
@@ -217,9 +225,9 @@ private fun cursorAtEnd(text: String) = TextFieldValue(text, TextRange(text.leng
 internal fun TvLoadingScreen(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Quay", style = MaterialTheme.typography.displayMedium)
+            Text(quayString(Res.string.app_name), style = MaterialTheme.typography.displayMedium)
             Text(
-                "Loading…",
+                quayString(Res.string.tv_loading),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

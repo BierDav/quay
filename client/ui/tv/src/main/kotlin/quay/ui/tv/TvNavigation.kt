@@ -65,7 +65,15 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.StringResource
 import quay.telemetry.Usage
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.nav_account
+import quay.ui.resources.nav_home
+import quay.ui.resources.nav_search
+import quay.ui.resources.tv_hold_stop
+import quay.ui.resources.tv_now_playing
 import quay.ui.shared.ArtworkImage
 import quay.ui.shared.ReportScreens
 import quay.ui.shared.home.HomeLibrary
@@ -84,10 +92,10 @@ import quay.ui.shared.tv.nowPlayingActions
 private val TvRailWidth = 88.dp
 
 /** The sidebar's destinations, top to bottom. */
-internal enum class TvTab(val label: String, val icon: ImageVector) {
-    SEARCH("Search", Icons.Rounded.Search),
-    HOME("Home", Icons.Rounded.Home),
-    ACCOUNT("Account", Icons.Rounded.AccountCircle),
+internal enum class TvTab(val label: StringResource, val icon: ImageVector) {
+    SEARCH(Res.string.nav_search, Icons.Rounded.Search),
+    HOME(Res.string.nav_home, Icons.Rounded.Home),
+    ACCOUNT(Res.string.nav_account, Icons.Rounded.AccountCircle),
     ;
 
     /** What takes focus when the user opens this destination. */
@@ -421,7 +429,7 @@ private fun TvSidebarItem(
     ) {
         CompositionLocalProvider(LocalContentColor provides ink) {
             Box(Modifier.width(SidebarIconWidth), contentAlignment = Alignment.Center) {
-                Icon(tab.icon, contentDescription = if (open) null else tab.label)
+                Icon(tab.icon, contentDescription = if (open) null else quayString(tab.label))
                 if (avatarUrl != null) {
                     ArtworkImage(
                         avatarUrl,
@@ -430,7 +438,14 @@ private fun TvSidebarItem(
                     )
                 }
             }
-            if (open) Text(tab.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
+            if (open) {
+                Text(
+                    quayString(tab.label),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -451,13 +466,14 @@ private fun TvNowPlayingItem(
     val focused by interaction.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
     val ink = if (focused) colors.inverseOnSurface else colors.primary
+    val description = quayString(Res.string.tv_now_playing, title)
     Row(
         modifier
             .width(if (open) SidebarOpenWidth else SidebarIconWidth)
             .height(if (open) 64.dp else 48.dp)
             .clip(if (open) RoundedCornerShape(24.dp) else CircleShape)
             .background(if (focused) colors.inverseSurface else colors.primary.copy(alpha = 0.16f))
-            .semantics { contentDescription = "Now playing: $title" }
+            .semantics { contentDescription = description }
             .nowPlayingActions(dock, interaction, afterStop),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -474,7 +490,7 @@ private fun TvNowPlayingItem(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "Now playing · hold OK to stop",
+                        quayString(Res.string.tv_hold_stop),
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         color = ink.copy(alpha = 0.75f),

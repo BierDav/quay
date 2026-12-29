@@ -98,6 +98,14 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.delay
 import quay.data.video.VideoThumbnails
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.connect_pause
+import quay.ui.resources.connect_play
+import quay.ui.resources.player_muted
+import quay.ui.resources.player_seek
+import quay.ui.resources.player_seek_seconds
+import quay.ui.resources.player_volume
 import quay.ui.shared.tv.tvShowsOwnFocus
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -171,7 +179,7 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "play-pause",
     )
-    val label = if (shown.value) "Pause" else "Play"
+    val label = quayString(if (shown.value) Res.string.connect_pause else Res.string.connect_play)
     IconButton(
         onClick = {
             shown.toggle()
@@ -332,7 +340,7 @@ internal fun PlayerSeeker(
                 .hoverable(hover)
                 .pointsAt { x -> pointed = x?.let(track::fractionAt) }
                 .pointerHoverIcon(PointerIcon.Hand)
-                .seekSemantics(shown, durationMs) { seek.value(it) }
+                .seekSemantics(quayString(Res.string.player_seek), shown, durationMs) { seek.value(it) }
                 .pointerInput(durationMs, width, haptics) {
                     // Until the video knows its length, a seek would land at its start, over where it resumes.
                     if (!seekable) return@pointerInput
@@ -407,16 +415,17 @@ private fun Modifier.over(x: Float, lift: Dp): Modifier = layout { measurable, c
  * The seeker as accessibility services see it: at [fraction], and seekable once the video's length is known, as a
  * seek before that would land at its start.
  */
-private fun Modifier.seekSemantics(fraction: Float, durationMs: Long, seek: (Long) -> Unit): Modifier = semantics {
-    contentDescription = "Seek"
-    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-    if (durationMs > 0) {
-        setProgress {
-            seek((durationMs * it.toDouble()).toLong())
-            true
+private fun Modifier.seekSemantics(label: String, fraction: Float, durationMs: Long, seek: (Long) -> Unit): Modifier =
+    semantics {
+        contentDescription = label
+        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+        if (durationMs > 0) {
+            setProgress {
+                seek((durationMs * it.toDouble()).toLong())
+                true
+            }
         }
     }
-}
 
 /**
  * The remote on the focused seeker: left and right step the thumb, OK seeks to it or, with the thumb on the playhead,
@@ -612,8 +621,15 @@ internal fun PlayerFeedback(cue: PlayerCue?, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize()) {
         when (val shown = cue ?: previous) {
             is PlayerCue.Seek -> SeekHud(shown, cue is PlayerCue.Seek, Modifier.fillMaxSize())
+
             is PlayerCue.Volume -> VolumeHud(shown, cue is PlayerCue.Volume, Modifier.align(Alignment.TopCenter))
-            is PlayerCue.Zoom -> CueLabel(shown.mode.label, cue is PlayerCue.Zoom, Modifier.align(Alignment.TopCenter))
+
+            is PlayerCue.Zoom -> CueLabel(
+                quayString(shown.mode.label),
+                cue is PlayerCue.Zoom,
+                Modifier.align(Alignment.TopCenter),
+            )
+
             null -> Unit
         }
     }
@@ -649,7 +665,10 @@ private fun SeekHud(seek: PlayerCue.Seek, visible: Boolean, modifier: Modifier =
             ) {
                 Icon(if (forwards) Icons.Rounded.FastForward else Icons.Rounded.FastRewind, null, tint = playerInk)
                 Text(
-                    (if (forwards) "+" else "−") + (abs(seek.millis) / 1_000) + " s",
+                    quayString(
+                        Res.string.player_seek_seconds,
+                        (if (forwards) "+" else "−") + (abs(seek.millis) / 1_000),
+                    ),
                     color = playerInk,
                     style = MaterialTheme.typography.labelLarge,
                 )
@@ -660,7 +679,12 @@ private fun SeekHud(seek: PlayerCue.Seek, visible: Boolean, modifier: Modifier =
 
 @Composable
 private fun VolumeHud(volume: PlayerCue.Volume, visible: Boolean, modifier: Modifier = Modifier) {
-    CueLabel(if (volume.level <= 0f) "Muted" else "Volume ${(volume.level * 100).toInt()}%", visible, modifier)
+    val label = if (volume.level <= 0f) {
+        quayString(Res.string.player_muted)
+    } else {
+        quayString(Res.string.player_volume, (volume.level * 100).toInt())
+    }
+    CueLabel(label, visible, modifier)
 }
 
 /** A cue in words, under the top bar: the volume, or the video's size. */

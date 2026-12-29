@@ -13,8 +13,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import quay.ui.i18n.quayString
 import quay.ui.player.PlayerIconButton
 import quay.ui.player.PlayerIconInk
+import quay.ui.resources.Res
+import quay.ui.resources.player_exit_pip
+import quay.ui.resources.player_pip
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.js
@@ -78,7 +82,7 @@ fun PictureInPictureButton(
     },
 ) {
     if (!pip.isSupported) return
-    val label = if (pip.isActive) "Exit picture in picture" else "Picture in picture"
+    val label = quayString(if (pip.isActive) Res.string.player_exit_pip else Res.string.player_pip)
     PlayerIconButton(label, pip::toggle, modifier) { icon(pip.isActive) }
 }
 

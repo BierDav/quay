@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import quay.ui.i18n.quayString
 import quay.ui.player.playerBackdrop
 import quay.ui.player.playerInk
 import kotlin.math.abs
@@ -126,6 +127,7 @@ private fun VerticalLevelSlider(
     val report = rememberUpdatedState(onChange)
     val release = rememberUpdatedState(onRelease)
     val haptics = rememberLevelHaptics()
+    val label = quayString(level.level.label)
     val brightness = level.level == PlayerLevel.BRIGHTNESS
     val icon = if (brightness) Icons.Rounded.BrightnessHigh else Icons.AutoMirrored.Rounded.VolumeUp
     val iconMotion by animateFloatAsState(
@@ -136,7 +138,7 @@ private fun VerticalLevelSlider(
     Box(
         modifier.width(52.dp).height(148.dp).playerBackdrop(CircleShape)
             .semantics {
-                contentDescription = level.level.label
+                contentDescription = label
                 progressBarRangeInfo = ProgressBarRangeInfo(level.fraction, 0f..1f)
                 setProgress {
                     report.value(level.level, it)

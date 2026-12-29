@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
+import quay.ui.resources.Res
+import quay.ui.resources.tizen_sign_in_body
 import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.pairing.TvPairing
 import quay.ui.shared.pairing.TvPairingRunner
@@ -99,6 +101,8 @@ private class TizenTvSignIn(
     private val pairings: TvPairingRunner,
     private val scope: CoroutineScope,
 ) : TvSignIn {
+    override val instructions get() = Res.string.tizen_sign_in_body
+
     /** The page belongs to a code, so another [server] first has to show one. */
     override fun start(server: String) {
         val page = pairing(server)?.state?.value?.verificationUrl
