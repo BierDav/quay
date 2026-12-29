@@ -14,12 +14,13 @@ it has no public API, so these were compared (December 2026):
 | Whole database importable | no: the daily exports hold only IDs, and the cache rule forbids keeping copies | no | yes (daily TSV dumps) | yes (dumps of 100+ GB) |
 | IDs to other sources | IMDb, TVDB, Wikidata (`external_ids`, `/find`) | IMDb, TMDB | — | all of them |
 
-## Decision: TMDB, fetched on demand
+## Decision: TMDB, fetched on demand, with TheTVDB for its gaps
 
-- **TMDB is the only source.** It is the only one with plots, artwork and
+- **TMDB is the main source.** It is the only one with plots, artwork and
   episode data in both German and English, it is free for a private,
   non-commercial server, and it maps IMDb and TVDB IDs, so callers that only
   know an IMDb ID (a downloader matching a release) still find the title.
+- **TheTVDB fills the gaps in its episode lists** ([below](#gaps-in-tmdbs-episodes)).
 - **On demand, not a full import.** A full import is impossible (the exports
   hold only IDs) and pointless: the library holds hundreds of titles, not
   a million. The IMDb and Wikidata dumps could be imported, but give neither
@@ -28,11 +29,11 @@ it has no public API, so these were compared (December 2026):
   in an app, or by a downloader resolving an IMDb or TMDB ID), with all
   their seasons and episodes, in German and English. Search itself goes
   straight to TMDB through the server and stores nothing.
-- **Freshness and the 6-month rule:** a daily job reads TMDB's
-  `/movie/changes` and `/tv/changes`, refetches the library titles in it, and
-  refetches every title older than 30 days. No row is ever older than the
-  limit, and new episodes of running shows appear as empty slots by
-  themselves.
+- **Freshness and the 6-month rule:** the server refetches a show that goes on
+  once a day and every other title once a month (`Refresh` in
+  `server/internal/catalog`), and a show also when someone opens its page. No
+  row is ever older than the limit, and new episodes of running shows appear as
+  empty slots by themselves.
 - **Images** load directly from TMDB’s CDN at the size each client needs.
   The worker fetches a small thumbnail for each distinct artwork path and
   keeps a 28-character BlurHash. PowerSync delivers completed library previews
@@ -54,10 +55,30 @@ it has no public API, so these were compared (December 2026):
   viewer's language first and English ones after. TMDB's terms forbid
   derivatives, so the text shows as its author wrote it, Markdown and all,
   and each review links to its page on TMDB.
-- **Attribution:** every client shows TMDB's logo and the notice "This
-  product uses the TMDB API but is not endorsed or certified by TMDB" in its
-  About screen.
+- **Attribution:** the settings of every app name TMDB, TheTVDB and SkipDB, with
+  the link to TheTVDB.com that its licence asks for. The README has TMDB's notice.
 
-TheTVDB stays the fallback if TMDB's episode numbering ever gets in the way
-(anime, absolute numbering). That would add a second `source` value, not a
-new model.
+## Gaps in TMDB's episodes
+
+TMDB's members add the episodes of a running season by hand, often days after
+they came out, and German shows often stay without names. TheTVDB had both in
+the cases that came up (Match in Paradise, December 2026). With `QUAY_TVDB_KEY`
+set, `complete` in `server/internal/catalog` merges the two:
+
+- **What TMDB has stays:** its names, plots, dates and numbers. TheTVDB's only
+  replace what is empty or just "Episode 4".
+- **More episodes** come from TheTVDB only right after the last one of the newest
+  season, or as the season after it, only with a date and none earlier than
+  what TMDB lists, and not for a show that has ended.
+- **A season they number differently** is left as TMDB has it: when fewer than
+  half of the episodes both know aired on the same day.
+- **While TheTVDB fails**, the stored episodes take its place, so nothing it
+  filled in before is lost.
+- **No pictures:** TheTVDB's API licence doesn't cover them.
+
+The free API key is for projects with less than $50,000 of revenue a year that
+credit TheTVDB. It is listed in the dashboard of the account that requested it.
+
+When a downloader has an episode neither of them lists, Quay adds it as
+"Episode 4" (`mayBeUnlisted`), again only after the last one of a running show's
+newest season. The name follows once one of them has it.

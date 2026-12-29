@@ -49,10 +49,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -168,7 +173,7 @@ fun SharedSettingsScreen(
         LanguageGroup()
         versionSettings?.invoke()
         Text(
-            text = quayString(Res.string.attribution_data),
+            text = linked(quayString(Res.string.attribution_data), "TheTVDB.com", "https://thetvdb.com"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -199,6 +204,16 @@ fun SharedSettingsScreen(
                 }
             }
         }
+    }
+}
+
+/** [text] with [name] in it opening [url], as TheTVDB asks of whoever shows its data. */
+private fun linked(text: String, name: String, url: String) = buildAnnotatedString {
+    append(text)
+    val start = text.indexOf(name)
+    if (start >= 0) {
+        val underlined = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+        addLink(LinkAnnotation.Url(url, underlined), start, start + name.length)
     }
 }
 

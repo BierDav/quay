@@ -45,8 +45,18 @@ import org.jetbrains.skia.Image
 import java.io.ByteArrayInputStream
 import java.util.prefs.Preferences
 
-/** Telemetry of the Mac app: [setup] starts it, and its window's content is wrapped in [Recorded] for the replays. */
-class MacTelemetry(preferences: Preferences, private val version: String?) {
+/**
+ * Telemetry of the Mac app: [setup] starts it, and its window's content is wrapped in [Recorded] for the replays.
+ *
+ * Replays are off unless [replays] is set (`-Dquay.replays=true`). Their pictures draw the window's layers a second
+ * time, without the GPU, which crashes Skia (skiko 0.156.1), and Quay with it, in a layer with an image filter: most
+ * likely the blur under the navigation rail.
+ */
+class MacTelemetry(
+    preferences: Preferences,
+    private val version: String?,
+    private val replays: Boolean = System.getProperty("quay.replays") == "true",
+) {
     private var recorder: ReplayRecorder? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -62,7 +72,10 @@ class MacTelemetry(preferences: Preferences, private val version: String?) {
         val sender = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         // This Sentry's, even when another server's took over by the time a segment is sent.
         val scopes = Sentry.getCurrentScopes()
-        recorder = ReplayRecorder(page = "quay://mac") { segment -> sender.launch { scopes.send(segment) } }
+        if (replays) {
+            recorder = ReplayRecorder(page = "quay://mac") { segment -> sender.launch { scopes.send(segment) } }
+        }
+        sender.launch { CrashLogs(preferences).report(scopes) }
         // Records the app coming up, too.
         interacted()
         SentrySink(onClose = {
@@ -88,6 +101,10 @@ class MacTelemetry(preferences: Preferences, private val version: String?) {
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
     fun Recorded(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+        if (!replays) {
+            Box(modifier, content = content)
+            return
+        }
         val layer = rememberGraphicsLayer()
         val capture = remember { Capture() }
         LaunchedEffect(layer) {

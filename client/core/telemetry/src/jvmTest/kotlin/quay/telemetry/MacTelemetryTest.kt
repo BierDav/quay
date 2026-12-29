@@ -59,7 +59,7 @@ class MacTelemetryTest {
     fun aClickIsReplayedWithTheWindowAndTheUser() {
         val dsn = "http://key@127.0.0.1:${sentry.address.port}/1"
         preferences.put("telemetry", Json.encodeToString(TelemetryConfig("https://quay.example", dsn, "test", "1")))
-        val telemetry = MacTelemetry(preferences, version = "0.1.7")
+        val telemetry = MacTelemetry(preferences, version = "0.1.7", replays = true)
         telemetry.setup.startSaved()
         Telemetry.user(TelemetryAccount("https://quay.example", "p-1", "Alice"))
 

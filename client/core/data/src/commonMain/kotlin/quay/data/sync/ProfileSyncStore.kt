@@ -112,6 +112,15 @@ class ProfileSyncStore private constructor(
 
     private val syncMutex = Mutex()
 
+    /**
+     * Runs [change], one at a time and to its end, also for a caller that is cancelled meanwhile. PowerSync (1.16.3)
+     * forgets a stream whose disconnect() was cancelled while it waited for it to end: the next connect() doesn't wait
+     * for it, and the new stream fails on the lock the old one still holds, which nobody catches and so ends the app.
+     */
+    private suspend fun changeSync(change: suspend () -> Unit) = syncMutex.withLock {
+        withContext(NonCancellable) { change() }
+    }
+
     /** What [connect] last asked for; null before it, or since [disconnect]. */
     private var syncOptions: SyncOptions? = null
     private var paused = false
@@ -120,7 +129,7 @@ class ProfileSyncStore private constructor(
      * Connects PowerSync's background sync stream and automatic `ps_crud` upload loop
      * using this store's [connector]. While [setPaused], it connects once resumed.
      */
-    suspend fun connect(options: SyncOptions = SyncOptions()) = syncMutex.withLock {
+    suspend fun connect(options: SyncOptions = SyncOptions()) = changeSync {
         val activeConnector = requireNotNull(connector) {
             "ProfileSyncStore was opened in offline-only mode without a QuayUploadConnector"
         }
@@ -132,7 +141,7 @@ class ProfileSyncStore private constructor(
      * Disconnects the active PowerSync sync session while preserving local SQLite data
      * and any queued `ps_crud` mutations for upload on the next [connect].
      */
-    suspend fun disconnect() = syncMutex.withLock {
+    suspend fun disconnect() = changeSync {
         syncOptions = null
         powerSync.disconnect()
     }
@@ -142,10 +151,10 @@ class ProfileSyncStore private constructor(
      * the writes queued for upload stay. Resumed, it connects again with the same options and catches up on what
      * changed meanwhile. Without a [connect] it only notes whether to connect once asked.
      */
-    suspend fun setPaused(pause: Boolean) = syncMutex.withLock {
-        if (paused == pause) return@withLock
+    suspend fun setPaused(pause: Boolean) = changeSync {
+        if (paused == pause) return@changeSync
         paused = pause
-        val options = syncOptions ?: return@withLock
+        val options = syncOptions ?: return@changeSync
         if (pause) {
             powerSync.disconnect()
         } else {

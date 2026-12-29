@@ -12,7 +12,7 @@ and PowerSync keeps a copy of the library in every app:
  apps (local SQLite) ◄── PowerSync service ◄── logical replication ──┐
    │  writes, search, playback, uploads                              │
    ▼                                                                 │
- quay server ── /v1 API, /auth, /stream ────────────────────► PostgreSQL ◄── TMDB, SkipDB
+ quay server ── /v1 API, /auth, /stream ────────────────────► PostgreSQL ◄── TMDB, TheTVDB, SkipDB
    │  uploads/<id> (S3)                                              ▲
    ▼                                                                 │
  quay worker ── packages ─► videos/<id>/ (S3, HLS) ── jobs, state ───┘
@@ -225,7 +225,8 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   (oldest first, except that a film or a season with nothing ready yet goes
   ahead, so a new season's first episode does not wait for a whole season
   queued before it) and keeps a lease on it; a worker that dies leaves the lease to run out,
-  and the job starts again from the upload (three attempts, then `failed`).
+  and the job starts again from the upload (three attempts, then `failed`; a file
+  without a picture fails at once).
   `ffprobe` and `ffmpeg` read the upload with range requests from S3 (the
   chunks served on the loopback interface, or a short-lived internal S3 URL
   for an upload from before chunks), so the worker's scratch only holds the
@@ -829,7 +830,8 @@ the review starts. A card opens the whole review, with the way to the original
 
 ## Metadata
 
-TMDB, fetched on demand and refreshed daily: [metadata.md](metadata.md).
+TMDB, fetched on demand and refreshed daily, with its missing episodes from
+TheTVDB: [metadata.md](metadata.md).
 
 ## Sync
 
@@ -1007,6 +1009,7 @@ server/                 Go module, one binary `quay` (server | worker | migrate 
       storetest/        ephemeral PostgreSQL 18 cluster helper for integration tests
     sync/               PowerSync write endpoint
     tmdb/               TMDB client
+    tvdb/               TheTVDB client, for the episodes TMDB lacks
 client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   build-logic/          included build: convention plugins quay.kmp.library, quay.cmp.library,
                         quay.android.library, quay.android.application, quay.lint
@@ -1070,8 +1073,8 @@ scale and fail over by replica count alone.
   chunk may reach a different replica, and a worker on any node can read
   each chunk as soon as it is stored.
 - **Jobs** are claimed with `FOR UPDATE SKIP LOCKED` and leases; periodic
-  tasks (TMDB refresh, SkipDB sync, expiring rows and abandoned uploads) run
-  on whichever replica holds a PostgreSQL advisory lock.
+  tasks (SkipDB sync, expiring rows and abandoned uploads) run on whichever
+  replica holds a PostgreSQL advisory lock. The server refreshes the metadata.
 - **Live updates:** PostgreSQL logical replication feeds PowerSync, which
   streams catalog and progress changes directly to all connected apps;
   PostgreSQL `LISTEN`/`NOTIFY` wakes `quay worker` replicas when new upload
@@ -1103,6 +1106,7 @@ scale and fail over by replica count alone.
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
+| `QUAY_TVDB_KEY` | server: API key for TheTVDB, for the episodes TMDB lacks; without one they stay missing ([metadata.md](metadata.md#gaps-in-tmdbs-episodes)) |
 | `QUAY_SKIPDB_KEY` | server: API key of a SkipDB account, for contributing skips; without one they can't be ([Skip markers](#skip-markers)) |
 | `QUAY_SENTRY_DSN`, `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN`, `QUAY_SENTRY_TIZEN_NO_REPLAYS`, `QUAY_SENTRY_ENVIRONMENT` | where the server and the apps report; nowhere by default ([telemetry.md](telemetry.md)) |
 | `QUAY_TRUSTED_PROXIES` | reverse proxies whose `X-Forwarded-For` names the client, as addresses or CIDRs; none by default. Behind Traefik on the host network: the node ranges, e.g. `10.240.0.0/16,10.250.0.0/16` |

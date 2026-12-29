@@ -4,7 +4,7 @@ A small, private media server for films and shows, with native apps for
 Android, Android TV and macOS, and the same app in the browser (Kotlin/Wasm),
 served from the server's own address.
 
-Quay keeps metadata (from TMDB) in PostgreSQL and one web-ready copy of each
+Quay keeps metadata (from TMDB and TheTVDB) in PostgreSQL and one web-ready copy of each
 video (HLS, fMP4, every audio and subtitle track) in S3. Skip times for intros
 and outros come from SkipDB, and can be set in the player and contributed back.
 Everyone signs in through OpenID Connect; there are no local accounts and no
@@ -19,7 +19,7 @@ features under active build.
 | [docs/design.md](docs/design.md) | data model, API, sign-in, upload and packaging, playback, clients |
 | [docs/watch-sync.md](docs/watch-sync.md) | optional SerienStream watch-history sync |
 | [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/Room & OpenAPI → KMP data layer |
-| [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
+| [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand, with TheTVDB for its gaps |
 | [docs/telemetry.md](docs/telemetry.md) | bugs, playback metrics, usage data and session replays in Sentry |
 | [docs/tizen-dotnet.md](docs/tizen-dotnet.md) | native Samsung TV app, builds, remote controls and playback |
 | [docs/samsung-tv.md](docs/samsung-tv.md) | legacy Samsung TV web launcher and browser TV mode |
@@ -144,7 +144,8 @@ return, add
 ## Data & Licences
 
 This product uses the TMDB API but is not endorsed or certified by
-[TMDB](https://www.themoviedb.org/). Skip times come from
+[TMDB](https://www.themoviedb.org/). Metadata is also provided by
+[TheTVDB](https://thetvdb.com). Skip times come from
 [SkipDB](https://github.com/SkipDB-TV/skipdb) under the
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The apps use the
 [Google Sans](https://github.com/googlefonts/googlesans) font under the
