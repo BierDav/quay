@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import dev.nucleusframework.mediaplayer.VideoPlayerState
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import quay.desktop.MacNative
 
@@ -62,10 +61,10 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
     /**
      * Moves the video into the panel. [videoRect] is where the player draws the video, from the window's top
      * left; null means the whole window. Returns false when picture in picture is unavailable, already on,
-     * or the player has nothing open.
+     * or the player has no video ready.
      */
     fun enter(videoRect: DpRect? = null): Boolean {
-        if (!isSupported || isActive) return false
+        if (!isSupported || isActive || !player.hasMedia) return false
         val window = nsWindow() ?: return false
         val session = player.nativeSessionId() ?: return false
         val rect = videoRect ?: EmptyRect
@@ -185,9 +184,8 @@ internal fun rememberMacPictureInPicture(
         }
     }
     LaunchedEffect(pip) {
-        // Nothing tells when the player has its video, so ask until it does.
-        snapshotFlow { pip.awaitsVideo }.collectLatest {
-            while (pip.awaitsVideo && !pip.enter(pip.videoRect)) delay(VIDEO_INTERVAL_MS)
+        snapshotFlow { pip.awaitsVideo && player.hasMedia }.collect { ready ->
+            if (ready) pip.enter(pip.videoRect)
         }
     }
     DisposableEffect(pip) {
@@ -197,4 +195,3 @@ internal fun rememberMacPictureInPicture(
 }
 
 private const val PROGRESS_INTERVAL_MS = 5_000L
-private const val VIDEO_INTERVAL_MS = 200L
