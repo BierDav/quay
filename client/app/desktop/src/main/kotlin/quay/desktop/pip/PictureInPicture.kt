@@ -44,6 +44,10 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
     /** True from entering until the video is back in the window: don't draw the video meanwhile. */
     val isActive: Boolean get() = phase != PipPhase.INACTIVE
 
+    /** Asked for before the player had a video to show: it goes to the panel as soon as there is one. */
+    internal var awaitsVideo by mutableStateOf(false)
+        private set
+
     /** Whether this Mac offers picture in picture (PIP.framework present and the helpers loaded). */
     val isSupported: Boolean = MacNative.loaded && runCatching { MacPip.pipSupported() }.getOrDefault(false)
 
@@ -57,10 +61,10 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
     /**
      * Moves the video into the panel. [videoRect] is where the player draws the video, from the window's top
      * left; null means the whole window. Returns false when picture in picture is unavailable, already on,
-     * or the player has nothing open.
+     * or the player has no video ready.
      */
     fun enter(videoRect: DpRect? = null): Boolean {
-        if (!isSupported || isActive) return false
+        if (!isSupported || isActive || !player.hasMedia) return false
         val window = nsWindow() ?: return false
         val session = player.nativeSessionId() ?: return false
         val rect = videoRect ?: EmptyRect
@@ -74,7 +78,10 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
             playing(),
             ::onEvent,
         )
-        if (entered) phase = PipPhase.ACTIVE
+        if (entered) {
+            phase = PipPhase.ACTIVE
+            awaitsVideo = false
+        }
         return entered
     }
 
@@ -84,7 +91,11 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
     }
 
     fun toggle() {
-        if (isActive) exit() else enter(videoRect)
+        when {
+            isActive -> exit()
+            awaitsVideo -> awaitsVideo = false
+            !enter(videoRect) -> awaitsVideo = true
+        }
     }
 
     /** Where the video returns to; keep it current (e.g. from `onGloballyPositioned`) when it is not the window. */
@@ -170,6 +181,11 @@ internal fun rememberMacPictureInPicture(
         while (true) {
             delay(PROGRESS_INTERVAL_MS)
             pip.publish(currentPlaying())
+        }
+    }
+    LaunchedEffect(pip) {
+        snapshotFlow { pip.awaitsVideo && player.hasMedia }.collect { ready ->
+            if (ready) pip.enter(pip.videoRect)
         }
     }
     DisposableEffect(pip) {

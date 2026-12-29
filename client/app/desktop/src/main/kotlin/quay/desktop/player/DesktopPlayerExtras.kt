@@ -54,9 +54,6 @@ private class DesktopPlayerExtras(
     // way back from the panel it is the player's again.
     override val away: Boolean get() = pip.phase == PipPhase.ACTIVE || airPlay.isActive
 
-    private val canEnterPip: Boolean
-        get() = session.status.let { it.playing || (it.loading && it.playWhenReady) }
-
     override val nativeVideo: Boolean get() = videoSession != null
 
     private val videoSession: Long? get() = macVideoSession(session.player)
@@ -83,7 +80,7 @@ private class DesktopPlayerExtras(
 
     @Composable
     override fun RowScope.Actions() {
-        if (pip.isActive || canEnterPip) PictureInPictureButton(pip)
+        PictureInPictureButton(pip)
     }
 }
 
