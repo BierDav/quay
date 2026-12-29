@@ -22,20 +22,37 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.StringResource
 import quay.data.model.MarkerKind
 import quay.data.sync.ProfileSyncStore
 import quay.data.video.SkipContribution
 import quay.data.video.VideoSkip
 import quay.data.video.VideoSkips
 import quay.telemetry.Usage
+import quay.ui.resources.Res
+import quay.ui.resources.skip_accepted
+import quay.ui.resources.skip_bad_end
+import quay.ui.resources.skip_bad_start
+import quay.ui.resources.skip_credits
+import quay.ui.resources.skip_intro
+import quay.ui.resources.skip_offline
+import quay.ui.resources.skip_old_remains
+import quay.ui.resources.skip_preview
+import quay.ui.resources.skip_recap
+import quay.ui.resources.skip_refused
+import quay.ui.resources.skip_remove_failed
+import quay.ui.resources.skip_removed
+import quay.ui.resources.skip_review
+import quay.ui.resources.skip_save_failed
+import quay.ui.resources.skip_saved
 
 /** What a skip of this kind is called; the credits are SkipDB's outro. */
-internal val MarkerKind.label: String
+internal val MarkerKind.label: StringResource
     get() = when (this) {
-        MarkerKind.INTRO -> "Intro"
-        MarkerKind.RECAP -> "Recap"
-        MarkerKind.OUTRO -> "Credits"
-        MarkerKind.PREVIEW, MarkerKind.UNKNOWN -> "Preview"
+        MarkerKind.INTRO -> Res.string.skip_intro
+        MarkerKind.RECAP -> Res.string.skip_recap
+        MarkerKind.OUTRO -> Res.string.skip_credits
+        MarkerKind.PREVIEW, MarkerKind.UNKNOWN -> Res.string.skip_preview
     }
 
 /** Whether skips of this kind usually run to the end of the video. */
@@ -58,7 +75,12 @@ internal data class SkipDraft(
 }
 
 /** What became of saving a skip, in words; [failed] when something is left to do. */
-internal data class SkipNote(val text: String, val failed: Boolean = false)
+internal data class SkipNote(
+    val text: StringResource,
+    val failed: Boolean = false,
+    val kind: MarkerKind? = null,
+    val reason: String? = null,
+)
 
 /**
  * The parts of the playing video to skip, and, once the profile turned on the SkipDB tools ([tools]), setting them:
@@ -185,7 +207,7 @@ class PlayerSkips internal constructor(
         val here = playback.positionMs
         val open = draft
         if (open != null) {
-            change(open.copy(startMs = here), "A skip has to start before it ends.")
+            change(open.copy(startMs = here), Res.string.skip_bad_start)
             return
         }
         val started = SkipDraft(kindsAt(here).first(), here)
@@ -196,7 +218,7 @@ class PlayerSkips internal constructor(
     /** The skip ends here. */
     internal fun markEnd() {
         val open = draft ?: return
-        change(open.copy(endMs = playback.positionMs, endGuessed = false), "Go to where the skip ends first.")
+        change(open.copy(endMs = playback.positionMs, endGuessed = false), Res.string.skip_bad_end)
     }
 
     /** Changes the skip that plays now. */
@@ -259,7 +281,7 @@ class PlayerSkips internal constructor(
     }
 
     /** Takes [changed] and plays it, unless it would end before it starts, which [otherwise] says. */
-    private fun change(changed: SkipDraft, otherwise: String) {
+    private fun change(changed: SkipDraft, otherwise: StringResource) {
         val end = changed.endMs
         if (end != null && end - changed.startMs < MIN_SKIP_MS) {
             say(SkipNote(otherwise, failed = true))
@@ -406,9 +428,9 @@ class PlayerSkips internal constructor(
         val original = open.original?.takeIf { it.manual } ?: return
         ask(open) {
             if (store.skips.remove(videoId, original.kind)) {
-                Outcome(SkipNote("${original.kind.label} removed"))
+                Outcome(SkipNote(Res.string.skip_removed, kind = original.kind))
             } else {
-                Outcome(SkipNote("Could not remove the skip. Try again.", failed = true), open)
+                Outcome(SkipNote(Res.string.skip_remove_failed, failed = true), open)
             }
         }
     }
@@ -436,25 +458,24 @@ class PlayerSkips internal constructor(
 
     private suspend fun save(open: SkipDraft, skip: VideoSkip, contribute: Boolean): Outcome {
         if (open.changed && !store.skips.save(videoId, skip)) {
-            return Outcome(SkipNote("Could not save the skip. Try again.", failed = true), open)
+            return Outcome(SkipNote(Res.string.skip_save_failed, failed = true), open)
         }
         // Changed to another kind, it is not the old one any more.
         val old = open.original?.takeIf { it.manual && it.kind != skip.kind }
         if (old != null && !store.skips.remove(videoId, old.kind)) {
-            val text = "Saved, but the ${old.kind.label.lowercase()} it was is still there. Try again."
-            return Outcome(SkipNote(text, failed = true), open)
+            return Outcome(SkipNote(Res.string.skip_old_remains, failed = true, kind = old.kind), open)
         }
-        if (!contribute) return Outcome(SkipNote("${skip.kind.label} saved"))
+        if (!contribute) return Outcome(SkipNote(Res.string.skip_saved, kind = skip.kind))
         return when (val answer = store.skips.contribute(videoId, skip.kind)) {
             is SkipContribution.Accepted -> {
-                val text = if (answer.pending) "Saved, and SkipDB is reviewing it" else "Saved, and on SkipDB now"
+                val text = if (answer.pending) Res.string.skip_review else Res.string.skip_accepted
                 Outcome(SkipNote(text))
             }
 
             is SkipContribution.Refused -> {
-                val text = answer.reason?.let { "Saved here, but not on SkipDB: $it" }
-                    ?: "Saved here, but SkipDB can't be reached. Try again later."
-                Outcome(SkipNote(text, failed = true), open.copy(original = skip))
+                val text = if (answer.reason == null) Res.string.skip_offline else Res.string.skip_refused
+                val note = SkipNote(text, failed = true, reason = answer.reason)
+                Outcome(note, open.copy(original = skip))
             }
         }
     }

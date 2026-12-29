@@ -964,10 +964,13 @@ and macOS.
   (`client/core/ui/.../values/strings.xml`); translations come at runtime from
   Schmäh (`schmaeh.quickme.at`, project `quay`, channel `stable`) through its
   Kotlin SDK, and are cached for offline use. Schmäh's Gradle plugin turns
-  `strings.xml` into a catalog whose digest is compiled into the app; CI
-  uploads that catalog from `main` (`SCHMAEH_ADMIN_TOKEN`), and a reviewer
-  translates and publishes it in Schmäh's workspace, so translations ship
-  without a rebuild. Screens read strings through `quayString(Res.string.x)`.
+  `strings.xml` into a catalog whose digest is compiled into the app. Screens
+  read strings through `quayString(Res.string.x)`. After editing the resources,
+  run `./gradlew :core:ui:updateSchmaehCatalog` from `client` and commit the
+  root `catalog.json` with the change. CI checks the catalog against the app's
+  and runs Detekt's `UntranslatedText` rule on UI text and accessibility labels.
+  Schmäh reads the catalog from `main` every 15 minutes. A reviewer translates
+  and publishes it in Schmäh's workspace without an app rebuild.
   Each device picks its language in the settings (or follows the system), stored
   per device. `LanguageMapping` (`client/core/ui/.../i18n/AppLanguage.kt`)
   is the one place that maps that BCP 47 tag to Schmäh's locale, the

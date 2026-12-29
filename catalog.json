@@ -1,0 +1,1932 @@
+{
+    "entries": {
+        "account_library_connecting": {
+            "kind": "text",
+            "source": "Connecting to library"
+        },
+        "account_library_offline": {
+            "kind": "text",
+            "source": "Offline · showing your saved library"
+        },
+        "account_library_synced": {
+            "kind": "text",
+            "source": "Library synced"
+        },
+        "account_library_syncing": {
+            "kind": "text",
+            "source": "Syncing library"
+        },
+        "account_pause_metered": {
+            "kind": "text",
+            "source": "Pause downloads on metered networks"
+        },
+        "account_pause_metered_body": {
+            "kind": "text",
+            "source": "Waits for an unmetered connection instead of downloading over cellular or a hotspot."
+        },
+        "account_sign_out": {
+            "kind": "text",
+            "source": "Sign out"
+        },
+        "account_sign_out_body": {
+            "kind": "text",
+            "source": "This removes the profile from this device. Sign in again to bring it back. Downloads stay."
+        },
+        "account_sign_out_title": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Sign out {arg1}?"
+        },
+        "account_stream_cache": {
+            "kind": "text",
+            "source": "Stream cache"
+        },
+        "account_stream_cache_body": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Keeps what you stream on disk: a minute behind where you are, and as much ahead as fits, so playback does not stall. Using {arg1}."
+        },
+        "action_back": {
+            "kind": "text",
+            "source": "Back"
+        },
+        "action_cancel": {
+            "kind": "text",
+            "source": "Cancel"
+        },
+        "action_close": {
+            "kind": "text",
+            "source": "Close"
+        },
+        "action_retry": {
+            "kind": "text",
+            "source": "Retry"
+        },
+        "attribution_data": {
+            "kind": "text",
+            "source": "Metadata from TMDB. Skip times from SkipDB (ODbL 1.0)."
+        },
+        "card_add_to_watchlist": {
+            "kind": "text",
+            "source": "Add to watchlist"
+        },
+        "card_mark_unwatched": {
+            "kind": "text",
+            "source": "Mark as unwatched"
+        },
+        "card_mark_watched": {
+            "kind": "text",
+            "source": "Mark as watched"
+        },
+        "card_open_details": {
+            "kind": "text",
+            "source": "Open details"
+        },
+        "card_play": {
+            "kind": "text",
+            "source": "Play"
+        },
+        "card_play_from_start": {
+            "kind": "text",
+            "source": "Play from start"
+        },
+        "card_remove_from_watchlist": {
+            "kind": "text",
+            "source": "Remove from watchlist"
+        },
+        "card_resume": {
+            "kind": "text",
+            "source": "Resume"
+        },
+        "catalog_see_all": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "See all {arg1}"
+        },
+        "category_empty": {
+            "kind": "text",
+            "source": "No titles in this category."
+        },
+        "category_library_empty": {
+            "kind": "text",
+            "source": "Search for films or shows to add them to your library."
+        },
+        "category_retry": {
+            "kind": "text",
+            "source": "Retry category"
+        },
+        "category_watchlist_empty": {
+            "kind": "text",
+            "source": "Titles you add to your watchlist appear here."
+        },
+        "connect_airplay_any": {
+            "kind": "text",
+            "source": "Apple TV or a TV with AirPlay"
+        },
+        "connect_airplay_connected": {
+            "kind": "text",
+            "source": "Playing over AirPlay"
+        },
+        "connect_airplay_kind": {
+            "kind": "text",
+            "source": "AirPlay"
+        },
+        "connect_airplay_next": {
+            "kind": "text",
+            "source": "Choose the TV when a video starts"
+        },
+        "connect_back": {
+            "kind": "text",
+            "source": "Back"
+        },
+        "connect_cast_any": {
+            "kind": "text",
+            "source": "A TV or speaker with Chromecast"
+        },
+        "connect_cast_casting_from": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Casting from {arg1}"
+        },
+        "connect_cast_connected": {
+            "kind": "text",
+            "source": "Casting from this device"
+        },
+        "connect_cast_connecting": {
+            "kind": "text",
+            "source": "Connecting…"
+        },
+        "connect_cast_find": {
+            "kind": "text",
+            "source": "Find Cast devices"
+        },
+        "connect_cast_find_allow": {
+            "kind": "text",
+            "source": "Allow Quay to see devices on your Wi-Fi"
+        },
+        "connect_cast_header": {
+            "kind": "text",
+            "source": "Cast to"
+        },
+        "connect_cast_kind": {
+            "kind": "text",
+            "source": "Google Cast"
+        },
+        "connect_collapse": {
+            "kind": "text",
+            "source": "Collapse"
+        },
+        "connect_device_offline": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} · Offline"
+        },
+        "connect_devices": {
+            "kind": "text",
+            "source": "Devices"
+        },
+        "connect_idle": {
+            "kind": "text",
+            "source": "Ready to play"
+        },
+        "connect_no_devices": {
+            "kind": "text",
+            "source": "Open Quay on your TV, phone, Mac or in a browser to play there."
+        },
+        "connect_offline": {
+            "kind": "text",
+            "source": "Connecting to Quay…"
+        },
+        "connect_open": {
+            "kind": "text",
+            "source": "Quay Connect"
+        },
+        "connect_open_title": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Open {arg1}"
+        },
+        "connect_other_device": {
+            "kind": "text",
+            "source": "1 device available"
+        },
+        "connect_other_devices": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} devices available"
+        },
+        "connect_pair_body": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                },
+                {
+                    "name": "arg2",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} shows a code so {arg2} can play on it. It asks only the first time."
+        },
+        "connect_pair_cancel": {
+            "kind": "text",
+            "source": "Cancel"
+        },
+        "connect_pair_confirm": {
+            "kind": "text",
+            "source": "Pair"
+        },
+        "connect_pair_label": {
+            "kind": "text",
+            "source": "Code"
+        },
+        "connect_pair_title": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Enter the code on {arg1}"
+        },
+        "connect_pair_wrong": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "That wasn’t the code. Enter the new one {arg1} shows."
+        },
+        "connect_pause": {
+            "kind": "text",
+            "source": "Pause"
+        },
+        "connect_paused": {
+            "kind": "text",
+            "source": "Paused"
+        },
+        "connect_play": {
+            "kind": "text",
+            "source": "Play"
+        },
+        "connect_this_device": {
+            "kind": "text",
+            "source": "This device"
+        },
+        "connect_through_hide": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Hide what {arg1} can cast to"
+        },
+        "connect_through_show": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Show what {arg1} can cast to"
+        },
+        "connect_tv_allow": {
+            "kind": "text",
+            "source": "Allow"
+        },
+        "connect_tv_allowed": {
+            "kind": "text",
+            "source": "Allowed"
+        },
+        "connect_tv_background": {
+            "kind": "text",
+            "source": "Start playback from your phone"
+        },
+        "connect_tv_background_body": {
+            "kind": "text",
+            "source": "Lets your phone or computer open Quay’s player on this TV while another app or the screensaver is in front. Android asks for “Display over other apps” for this."
+        },
+        "connect_tv_ready": {
+            "kind": "text",
+            "source": "Ready to play from your phone or computer"
+        },
+        "connect_volume": {
+            "kind": "text",
+            "source": "Volume"
+        },
+        "connect_watch_on": {
+            "kind": "text",
+            "source": "Watch on"
+        },
+        "downloads_cancel": {
+            "kind": "text",
+            "source": "Cancel download"
+        },
+        "downloads_delete": {
+            "kind": "text",
+            "source": "Delete download"
+        },
+        "downloads_done": {
+            "kind": "text",
+            "source": "Downloaded"
+        },
+        "downloads_episodes_reason": {
+            "kind": "text",
+            "source": "Downloaded episodes"
+        },
+        "downloads_failed_count": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} failed"
+        },
+        "downloads_group_count": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                },
+                {
+                    "name": "arg2",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} of {arg2} downloaded"
+        },
+        "downloads_in_progress": {
+            "kind": "text",
+            "source": "Downloading"
+        },
+        "downloads_none": {
+            "kind": "text",
+            "source": "No downloads yet"
+        },
+        "downloads_none_body": {
+            "kind": "text",
+            "source": "Download a film or episodes of any show to watch offline."
+        },
+        "downloads_retry": {
+            "kind": "text",
+            "source": "Retry download"
+        },
+        "downloads_show_delete": {
+            "kind": "text",
+            "source": "Delete the downloads of this show"
+        },
+        "downloads_show_stop": {
+            "kind": "text",
+            "source": "Stop downloading this show"
+        },
+        "downloads_size_of": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                },
+                {
+                    "name": "arg2",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} of {arg2}"
+        },
+        "downloads_smart_reason": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "Keeps the next {arg1} episodes"
+        },
+        "downloads_status_paused_metered": {
+            "kind": "text",
+            "source": "Paused until you are on an unmetered network"
+        },
+        "downloads_status_paused_stream": {
+            "kind": "text",
+            "source": "Paused while you stream"
+        },
+        "downloads_status_queued": {
+            "kind": "text",
+            "source": "Queued"
+        },
+        "downloads_total": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} on this device"
+        },
+        "downloads_total_remaining": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                },
+                {
+                    "name": "arg2",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} on this device, about {arg2} still to download"
+        },
+        "downloads_untitled": {
+            "kind": "text",
+            "source": "Downloaded video"
+        },
+        "duration_hours": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} h"
+        },
+        "duration_hours_minutes": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                },
+                {
+                    "name": "arg2",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} h {arg2} min"
+        },
+        "duration_time_left": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} left"
+        },
+        "hero_episode_code": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                },
+                {
+                    "name": "arg2",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "S{arg1} · E{arg2}"
+        },
+        "hero_explore": {
+            "kind": "text",
+            "source": "Explore"
+        },
+        "hero_more": {
+            "kind": "text",
+            "source": "More"
+        },
+        "hero_next": {
+            "kind": "text",
+            "source": "Next featured title"
+        },
+        "hero_previous": {
+            "kind": "text",
+            "source": "Previous featured title"
+        },
+        "hero_start_watching": {
+            "kind": "text",
+            "source": "Start watching"
+        },
+        "home_retry_suggestions": {
+            "kind": "text",
+            "source": "Retry suggestions"
+        },
+        "home_your_library": {
+            "kind": "text",
+            "source": "Your library"
+        },
+        "home_your_watchlist": {
+            "kind": "text",
+            "source": "Your watchlist"
+        },
+        "language_body": {
+            "kind": "text",
+            "source": "Applies to menus and to titles, descriptions and genres on this device."
+        },
+        "language_device": {
+            "kind": "text",
+            "source": "Device language"
+        },
+        "language_device_current": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Currently {arg1}"
+        },
+        "language_title": {
+            "kind": "text",
+            "source": "Language"
+        },
+        "nav_account": {
+            "kind": "text",
+            "source": "Account"
+        },
+        "nav_downloads": {
+            "kind": "text",
+            "source": "Downloads"
+        },
+        "nav_home": {
+            "kind": "text",
+            "source": "Home"
+        },
+        "nav_search": {
+            "kind": "text",
+            "source": "Search"
+        },
+        "pair_another": {
+            "kind": "text",
+            "source": "Sign in another TV"
+        },
+        "pair_approve": {
+            "kind": "text",
+            "source": "Sign in"
+        },
+        "pair_approved": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} is signing in. You can put your phone away."
+        },
+        "pair_cancel": {
+            "kind": "text",
+            "source": "Cancel"
+        },
+        "pair_code_label": {
+            "kind": "text",
+            "source": "Code"
+        },
+        "pair_confirm_body": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                },
+                {
+                    "name": "arg2",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} will be signed in to Quay as {arg2}. Only continue if this is your TV and it shows this code."
+        },
+        "pair_confirm_title": {
+            "kind": "text",
+            "source": "Sign in on your TV?"
+        },
+        "pair_continue": {
+            "kind": "text",
+            "source": "Continue"
+        },
+        "pair_declined": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} was not signed in."
+        },
+        "pair_done": {
+            "kind": "text",
+            "source": "Done"
+        },
+        "pair_failed": {
+            "kind": "text",
+            "source": "Could not reach Quay. Try again."
+        },
+        "pair_limited": {
+            "kind": "text",
+            "source": "Too many codes tried. Wait a few minutes and try again."
+        },
+        "pair_not_found": {
+            "kind": "text",
+            "source": "No TV is waiting for this code. Check the code on the TV; it changes every few minutes."
+        },
+        "pair_sign_in_first": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Sign in, then approve your TV with the code {arg1}."
+        },
+        "pair_tv_body": {
+            "kind": "text",
+            "source": "Enter the code your TV shows to sign it in to your account."
+        },
+        "pair_tv_title": {
+            "kind": "text",
+            "source": "Sign in a TV"
+        },
+        "player_auto": {
+            "kind": "text",
+            "source": "Auto"
+        },
+        "player_automatic": {
+            "kind": "text",
+            "source": "Automatic"
+        },
+        "player_autoplay": {
+            "kind": "text",
+            "source": "Autoplay"
+        },
+        "player_back": {
+            "kind": "text",
+            "source": "Back 10 seconds"
+        },
+        "player_brightness": {
+            "kind": "text",
+            "source": "Brightness"
+        },
+        "player_close": {
+            "kind": "text",
+            "source": "Close player"
+        },
+        "player_decrease_brightness": {
+            "kind": "text",
+            "source": "Decrease brightness"
+        },
+        "player_decrease_volume": {
+            "kind": "text",
+            "source": "Decrease volume"
+        },
+        "player_dismiss": {
+            "kind": "text",
+            "source": "Dismiss player panel"
+        },
+        "player_exit_pip": {
+            "kind": "text",
+            "source": "Exit picture in picture"
+        },
+        "player_fit": {
+            "kind": "text",
+            "source": "Fit"
+        },
+        "player_forward": {
+            "kind": "text",
+            "source": "Forward 10 seconds"
+        },
+        "player_fullscreen": {
+            "kind": "text",
+            "source": "Full screen"
+        },
+        "player_height": {
+            "kind": "text",
+            "source": "Fill height"
+        },
+        "player_increase_brightness": {
+            "kind": "text",
+            "source": "Increase brightness"
+        },
+        "player_increase_volume": {
+            "kind": "text",
+            "source": "Increase volume"
+        },
+        "player_leave_fullscreen": {
+            "kind": "text",
+            "source": "Exit full screen"
+        },
+        "player_muted": {
+            "kind": "text",
+            "source": "Muted"
+        },
+        "player_next_episode": {
+            "kind": "text",
+            "source": "Next episode"
+        },
+        "player_no_tracks": {
+            "kind": "text",
+            "source": "This video has no alternative audio or subtitle tracks."
+        },
+        "player_normal": {
+            "kind": "text",
+            "source": "Normal"
+        },
+        "player_off": {
+            "kind": "text",
+            "source": "Off"
+        },
+        "player_pip": {
+            "kind": "text",
+            "source": "Picture in picture"
+        },
+        "player_play_on": {
+            "kind": "text",
+            "source": "Play on"
+        },
+        "player_playing_cast": {
+            "kind": "text",
+            "source": "Playing on a Cast device"
+        },
+        "player_playing_on": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Playing on {arg1}"
+        },
+        "player_playing_pip": {
+            "kind": "text",
+            "source": "Playing in picture in picture"
+        },
+        "player_resolution": {
+            "kind": "text",
+            "source": "Resolution"
+        },
+        "player_retry_in": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "Trying again in {arg1} s"
+        },
+        "player_retrying": {
+            "kind": "text",
+            "source": "Trying again…"
+        },
+        "player_return": {
+            "kind": "text",
+            "source": "Return to player"
+        },
+        "player_return_pip": {
+            "kind": "text",
+            "source": "Return from picture in picture"
+        },
+        "player_screen": {
+            "kind": "text",
+            "source": "Fill screen"
+        },
+        "player_seek": {
+            "kind": "text",
+            "source": "Seek"
+        },
+        "player_seek_seconds": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} s"
+        },
+        "player_settings": {
+            "kind": "text",
+            "source": "Playback settings"
+        },
+        "player_size": {
+            "kind": "text",
+            "source": "Video size"
+        },
+        "player_skip_credits": {
+            "kind": "text",
+            "source": "Skip credits"
+        },
+        "player_skip_intro": {
+            "kind": "text",
+            "source": "Skip intro"
+        },
+        "player_skip_preview": {
+            "kind": "text",
+            "source": "Skip preview"
+        },
+        "player_skip_recap": {
+            "kind": "text",
+            "source": "Skip recap"
+        },
+        "player_skip_tools": {
+            "kind": "text",
+            "source": "SkipDB tools"
+        },
+        "player_skips_duration": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Skips {arg1}"
+        },
+        "player_speed": {
+            "kind": "text",
+            "source": "Speed"
+        },
+        "player_toggle_controls": {
+            "kind": "text",
+            "source": "Show or hide player controls"
+        },
+        "player_track": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "Track {arg1}"
+        },
+        "player_tracks": {
+            "kind": "text",
+            "source": "Audio and subtitles"
+        },
+        "player_try_now": {
+            "kind": "text",
+            "source": "Try now"
+        },
+        "player_unsaved": {
+            "kind": "text",
+            "source": "Could not save this to your profile. It applies here until Quay restarts."
+        },
+        "player_video": {
+            "kind": "text",
+            "source": "Video"
+        },
+        "player_volume": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "Volume {arg1}%"
+        },
+        "player_width": {
+            "kind": "text",
+            "source": "Fill width"
+        },
+        "processing": {
+            "kind": "text",
+            "source": "Processing"
+        },
+        "processing_failed": {
+            "kind": "text",
+            "source": "Processing failed"
+        },
+        "processing_failed_body": {
+            "kind": "text",
+            "source": "Send the file to Quay again to try once more."
+        },
+        "processing_queued": {
+            "kind": "text",
+            "source": "Waiting to process"
+        },
+        "processing_stage_analyzing": {
+            "kind": "text",
+            "source": "Checking the picture"
+        },
+        "processing_stage_encoding": {
+            "kind": "text",
+            "source": "Encoding"
+        },
+        "processing_stage_packaging": {
+            "kind": "text",
+            "source": "Packaging"
+        },
+        "processing_stage_probing": {
+            "kind": "text",
+            "source": "Inspecting"
+        },
+        "processing_stage_publishing": {
+            "kind": "text",
+            "source": "Storing"
+        },
+        "processing_uploading": {
+            "kind": "text",
+            "source": "Uploading"
+        },
+        "profiles_add": {
+            "kind": "text",
+            "source": "Add profile"
+        },
+        "profiles_body": {
+            "kind": "text",
+            "source": "Each profile keeps its own library, progress and devices."
+        },
+        "profiles_default": {
+            "kind": "text",
+            "source": "Opens at startup"
+        },
+        "profiles_title": {
+            "kind": "text",
+            "source": "Who’s watching?"
+        },
+        "reviews_close": {
+            "kind": "text",
+            "source": "Close review"
+        },
+        "reviews_failed": {
+            "kind": "text",
+            "source": "The reviews didn’t load."
+        },
+        "reviews_none": {
+            "kind": "text",
+            "source": "No reviews to show yet."
+        },
+        "reviews_open": {
+            "kind": "text",
+            "source": "Read on TMDB"
+        },
+        "reviews_rating": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} out of 10"
+        },
+        "reviews_scan": {
+            "kind": "text",
+            "source": "Scan to read it on TMDB"
+        },
+        "reviews_source": {
+            "kind": "text",
+            "source": "By TMDB members · may contain spoilers"
+        },
+        "reviews_spoilers": {
+            "kind": "text",
+            "source": "Mentions spoilers. Open it to read."
+        },
+        "reviews_title": {
+            "kind": "text",
+            "source": "Reviews"
+        },
+        "search_clear": {
+            "kind": "text",
+            "source": "Clear"
+        },
+        "search_no_matches": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "No matches for “{arg1}”."
+        },
+        "search_placeholder": {
+            "kind": "text",
+            "source": "Search movies and shows"
+        },
+        "search_results": {
+            "kind": "text",
+            "source": "Results"
+        },
+        "search_trending": {
+            "kind": "text",
+            "source": "Trending now"
+        },
+        "settings_default_body": {
+            "kind": "text",
+            "source": "The profile with the star opens when Quay starts, without asking who’s watching."
+        },
+        "settings_device": {
+            "kind": "text",
+            "source": "This device"
+        },
+        "settings_profiles": {
+            "kind": "text",
+            "source": "Profiles"
+        },
+        "settings_title": {
+            "kind": "text",
+            "source": "Settings"
+        },
+        "settings_version": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Quay {arg1}"
+        },
+        "sign_in_back": {
+            "kind": "text",
+            "source": "Back to profiles"
+        },
+        "sign_in_body": {
+            "kind": "text",
+            "source": "Connect to your Quay server to sync your library, watch progress, and recommendations."
+        },
+        "sign_in_continue": {
+            "kind": "text",
+            "source": "Continue to sign in"
+        },
+        "sign_in_open_failed": {
+            "kind": "text",
+            "source": "Could not open sign-in."
+        },
+        "sign_in_server": {
+            "kind": "text",
+            "source": "Server address"
+        },
+        "sign_in_title": {
+            "kind": "text",
+            "source": "Sign in to Quay"
+        },
+        "sign_in_waiting": {
+            "kind": "text",
+            "source": "Waiting for browser sign-in…"
+        },
+        "skip_accepted": {
+            "kind": "text",
+            "source": "Saved, and on SkipDB now"
+        },
+        "skip_always": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                },
+                {
+                    "name": "arg2",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Always skip {arg1} – {arg2}"
+        },
+        "skip_bad_end": {
+            "kind": "text",
+            "source": "Go to where the skip ends first."
+        },
+        "skip_bad_start": {
+            "kind": "text",
+            "source": "A skip has to start before it ends."
+        },
+        "skip_change": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1}, change what is skipped"
+        },
+        "skip_contribute": {
+            "kind": "text",
+            "source": "Contribute"
+        },
+        "skip_contribute_description": {
+            "kind": "text",
+            "source": "Save and contribute to SkipDB"
+        },
+        "skip_credits": {
+            "kind": "text",
+            "source": "Credits"
+        },
+        "skip_earlier": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} earlier"
+        },
+        "skip_edit_credits": {
+            "kind": "text",
+            "source": "Edit credits"
+        },
+        "skip_edit_intro": {
+            "kind": "text",
+            "source": "Edit intro"
+        },
+        "skip_edit_preview": {
+            "kind": "text",
+            "source": "Edit preview"
+        },
+        "skip_edit_recap": {
+            "kind": "text",
+            "source": "Edit recap"
+        },
+        "skip_end": {
+            "kind": "text",
+            "source": "End"
+        },
+        "skip_end_here": {
+            "kind": "text",
+            "source": "Ends here"
+        },
+        "skip_intro": {
+            "kind": "text",
+            "source": "Intro"
+        },
+        "skip_later": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} later"
+        },
+        "skip_offline": {
+            "kind": "text",
+            "source": "Saved here, but SkipDB can't be reached. Try again later."
+        },
+        "skip_old_remains": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Saved, but the previous skip ({arg1}) is still there. Try again."
+        },
+        "skip_preview": {
+            "kind": "text",
+            "source": "Preview"
+        },
+        "skip_recap": {
+            "kind": "text",
+            "source": "Recap"
+        },
+        "skip_refused": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Saved here, but not on SkipDB: {arg1}"
+        },
+        "skip_remove": {
+            "kind": "text",
+            "source": "Remove skip"
+        },
+        "skip_remove_failed": {
+            "kind": "text",
+            "source": "Could not remove the skip. Try again."
+        },
+        "skip_removed": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} removed"
+        },
+        "skip_review": {
+            "kind": "text",
+            "source": "Saved, and SkipDB is reviewing it"
+        },
+        "skip_save": {
+            "kind": "text",
+            "source": "Save"
+        },
+        "skip_save_failed": {
+            "kind": "text",
+            "source": "Could not save the skip. Try again."
+        },
+        "skip_saved": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} saved"
+        },
+        "skip_saving": {
+            "kind": "text",
+            "source": "Saving…"
+        },
+        "skip_set_here": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                },
+                {
+                    "name": "arg2",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} {arg2}, set it to where the video is"
+        },
+        "skip_start": {
+            "kind": "text",
+            "source": "Start"
+        },
+        "skip_start_here": {
+            "kind": "text",
+            "source": "Skip starts here"
+        },
+        "skip_try": {
+            "kind": "text",
+            "source": "Try it"
+        },
+        "title_about": {
+            "kind": "text",
+            "source": "About"
+        },
+        "title_age_rating": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Rated {arg1}"
+        },
+        "title_choose_season": {
+            "kind": "text",
+            "source": "Choose season"
+        },
+        "title_collapsed": {
+            "kind": "text",
+            "source": "Collapsed"
+        },
+        "title_coming": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Coming {arg1}"
+        },
+        "title_continue_watching": {
+            "kind": "text",
+            "source": "Continue watching"
+        },
+        "title_dislike": {
+            "kind": "text",
+            "source": "Dislike"
+        },
+        "title_disliked": {
+            "kind": "text",
+            "source": "Disliked"
+        },
+        "title_download": {
+            "kind": "text",
+            "source": "Download"
+        },
+        "title_download_episode": {
+            "kind": "text",
+            "source": "Download episode"
+        },
+        "title_downloads_on": {
+            "kind": "text",
+            "source": "Downloads on"
+        },
+        "title_episode": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "Episode {arg1}"
+        },
+        "title_expanded": {
+            "kind": "text",
+            "source": "Expanded"
+        },
+        "title_full_hd": {
+            "kind": "text",
+            "source": "Full HD"
+        },
+        "title_genres": {
+            "kind": "text",
+            "source": "Genres"
+        },
+        "title_keep_next": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "Keep next {arg1}"
+        },
+        "title_less": {
+            "kind": "text",
+            "source": "Less"
+        },
+        "title_like": {
+            "kind": "text",
+            "source": "Like"
+        },
+        "title_liked": {
+            "kind": "text",
+            "source": "Liked"
+        },
+        "title_minutes": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} min"
+        },
+        "title_more": {
+            "kind": "text",
+            "source": "More"
+        },
+        "title_more_like_this": {
+            "kind": "text",
+            "source": "More like this"
+        },
+        "title_no_video": {
+            "kind": "text",
+            "source": "No video is available yet."
+        },
+        "title_original_title": {
+            "kind": "text",
+            "source": "Original title"
+        },
+        "title_quality_2k": {
+            "kind": "text",
+            "source": "2K video"
+        },
+        "title_quality_4k": {
+            "kind": "text",
+            "source": "4K Ultra HD video"
+        },
+        "title_quality_dolby_atmos": {
+            "kind": "text",
+            "source": "Dolby Atmos sound"
+        },
+        "title_quality_dolby_vision": {
+            "kind": "text",
+            "source": "Dolby Vision video"
+        },
+        "title_quality_full_hd": {
+            "kind": "text",
+            "source": "Full HD video"
+        },
+        "title_quality_hd": {
+            "kind": "text",
+            "source": "HD video"
+        },
+        "title_quality_hdr": {
+            "kind": "text",
+            "source": "High dynamic range video"
+        },
+        "title_quality_sd": {
+            "kind": "text",
+            "source": "Standard definition video"
+        },
+        "title_quality_surround": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Dolby surround sound, {arg1}"
+        },
+        "title_quality_surround_plain": {
+            "kind": "text",
+            "source": "Dolby surround sound"
+        },
+        "title_release_year": {
+            "kind": "text",
+            "source": "Release year"
+        },
+        "title_runtime": {
+            "kind": "text",
+            "source": "Runtime"
+        },
+        "title_season": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "Season {arg1}"
+        },
+        "title_seasons": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} seasons"
+        },
+        "title_seasons_one": {
+            "kind": "text",
+            "source": "1 season"
+        },
+        "title_status": {
+            "kind": "text",
+            "source": "Status"
+        },
+        "title_storage": {
+            "kind": "text",
+            "source": "Storage"
+        },
+        "title_storage_per_hour": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} per hour"
+        },
+        "title_storage_picture": {
+            "kind": "text",
+            "source": "Picture"
+        },
+        "title_storage_saved": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1}% saved"
+        },
+        "title_storage_small": {
+            "kind": "text",
+            "source": "720p for slow connections"
+        },
+        "title_storage_stereo": {
+            "kind": "text",
+            "source": "Stereo sound"
+        },
+        "title_storage_subtitles": {
+            "kind": "text",
+            "source": "Subtitles"
+        },
+        "title_storage_surround": {
+            "kind": "text",
+            "source": "Surround sound"
+        },
+        "title_storage_uploaded": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Uploaded as {arg1}"
+        },
+        "title_storage_video": {
+            "kind": "text",
+            "source": "1 episode"
+        },
+        "title_storage_videos": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} episodes"
+        },
+        "title_technical": {
+            "kind": "text",
+            "source": "Video & audio"
+        },
+        "title_technical_bitrate": {
+            "kind": "text",
+            "source": "Average bitrate"
+        },
+        "title_technical_more": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                },
+                {
+                    "name": "arg2",
+                    "type": "number"
+                }
+            ],
+            "kind": "icu",
+            "source": "{arg1} +{arg2}"
+        },
+        "title_technical_picture": {
+            "kind": "text",
+            "source": "Picture"
+        },
+        "title_technical_small": {
+            "kind": "text",
+            "source": "720p bitrate"
+        },
+        "title_technical_sound": {
+            "kind": "text",
+            "source": "Audio"
+        },
+        "title_technical_subtitles": {
+            "kind": "text",
+            "source": "Subtitles"
+        },
+        "title_trailer": {
+            "kind": "text",
+            "source": "Trailer"
+        },
+        "title_unavailable": {
+            "kind": "text",
+            "source": "Unavailable"
+        },
+        "title_up_to": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Up to {arg1}"
+        },
+        "title_watch_now": {
+            "kind": "text",
+            "source": "Watch now"
+        },
+        "title_watched": {
+            "kind": "text",
+            "source": "Watched"
+        },
+        "title_watchlist": {
+            "kind": "text",
+            "source": "Watchlist"
+        },
+        "title_watchlisted": {
+            "kind": "text",
+            "source": "Watchlisted"
+        },
+        "tizen_sign_in_body": {
+            "kind": "text",
+            "source": "Sign in with your Quay account. Enter your server's address; this screen then shows a code to approve on your phone or computer."
+        },
+        "tv_failure_body": {
+            "kind": "text",
+            "source": "An error stopped Quay. Opening it again starts at Home."
+        },
+        "tv_failure_title": {
+            "kind": "text",
+            "source": "Something went wrong"
+        },
+        "tv_hold_stop": {
+            "kind": "text",
+            "source": "Now playing · hold OK to stop"
+        },
+        "tv_leave": {
+            "kind": "text",
+            "source": "Leave"
+        },
+        "tv_loading": {
+            "kind": "text",
+            "source": "Loading…"
+        },
+        "tv_loading_library": {
+            "kind": "text",
+            "source": "Loading your library…"
+        },
+        "tv_loading_suggestions": {
+            "kind": "text",
+            "source": "Loading suggestions…"
+        },
+        "tv_not_available": {
+            "kind": "text",
+            "source": "Not available"
+        },
+        "tv_not_available_yet": {
+            "kind": "text",
+            "source": "Not available yet"
+        },
+        "tv_now_playing": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Now playing: {arg1}"
+        },
+        "tv_open_again": {
+            "kind": "text",
+            "source": "Open Quay again"
+        },
+        "tv_pair_declined": {
+            "kind": "text",
+            "source": "That code was declined. Here is a new one."
+        },
+        "tv_pair_here": {
+            "kind": "text",
+            "source": "Use the sign-in page here"
+        },
+        "tv_pair_on_tv": {
+            "kind": "text",
+            "source": "Sign in on this TV"
+        },
+        "tv_pair_qr": {
+            "kind": "text",
+            "source": "QR code that opens the sign-in page for this TV"
+        },
+        "tv_pair_signing_in": {
+            "kind": "text",
+            "source": "Signing in…"
+        },
+        "tv_pair_starting": {
+            "kind": "text",
+            "source": "Getting a code…"
+        },
+        "tv_pair_step_app": {
+            "kind": "text",
+            "source": "Or, in the Quay app, open Account and choose Sign in a TV"
+        },
+        "tv_pair_step_code": {
+            "kind": "text",
+            "source": "Check that it shows this code, then choose Sign in"
+        },
+        "tv_pair_step_open": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "On your phone or computer, scan the QR code or go to {arg1}"
+        },
+        "tv_pair_unreachable": {
+            "kind": "text",
+            "source": "Can’t reach Quay. Trying again…"
+        },
+        "tv_server": {
+            "kind": "text",
+            "source": "Server"
+        },
+        "tv_sign_in_body": {
+            "kind": "text",
+            "source": "Sign in with your Quay account. The server's sign-in page opens here; use the remote to fill it in."
+        },
+        "tv_use_server": {
+            "kind": "text",
+            "source": "Use this server"
+        },
+        "updates_automatic": {
+            "kind": "text",
+            "source": "Automatic updates"
+        },
+        "updates_bundled": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Bundled version {arg1}"
+        },
+        "updates_empty": {
+            "kind": "text",
+            "source": "No updates published for this build yet."
+        },
+        "updates_failed": {
+            "kind": "text",
+            "source": "Could not verify or save this version. Your selection hasn’t changed."
+        },
+        "updates_loading": {
+            "kind": "text",
+            "source": "Checking for compatible updates…"
+        },
+        "updates_restart": {
+            "kind": "text",
+            "source": "Restart Quay to apply your choice."
+        },
+        "updates_rollback": {
+            "kind": "text",
+            "source": "The selected update failed to start. Quay restored the bundled version."
+        },
+        "updates_running": {
+            "args": [
+                {
+                    "name": "arg1",
+                    "type": "string"
+                }
+            ],
+            "kind": "icu",
+            "source": "Running Quay {arg1}. Choose a version for the next start."
+        },
+        "updates_save": {
+            "kind": "text",
+            "source": "Apply"
+        },
+        "updates_saving": {
+            "kind": "text",
+            "source": "Preparing…"
+        },
+        "updates_title": {
+            "kind": "text",
+            "source": "Developer options"
+        },
+        "updates_unavailable": {
+            "kind": "text",
+            "source": "Could not load compatible updates."
+        },
+        "usage_body": {
+            "kind": "text",
+            "source": "Whoever runs this server sees under your name what you watch, search for and open, how you use the player and the app, and on which device. They may keep it for good. Reports of errors and playback problems are separate and always sent."
+        },
+        "usage_share": {
+            "kind": "text",
+            "source": "Share usage data"
+        },
+        "usage_title": {
+            "kind": "text",
+            "source": "Usage data"
+        },
+        "usage_unsaved": {
+            "kind": "text",
+            "source": "Couldn’t save this. It applies on this device until Quay restarts."
+        },
+        "watch_sync_email": {
+            "kind": "text",
+            "source": "SerienStream email"
+        },
+        "watch_sync_failed": {
+            "kind": "text",
+            "source": "The last sync failed"
+        },
+        "watch_sync_intro": {
+            "kind": "text",
+            "source": "Sync watched episodes between this profile and your SerienStream account."
+        },
+        "watch_sync_link": {
+            "kind": "text",
+            "source": "Link account"
+        },
+        "watch_sync_link_failed": {
+            "kind": "text",
+            "source": "Could not link the account."
+        },
+        "watch_sync_linking": {
+            "kind": "text",
+            "source": "Linking"
+        },
+        "watch_sync_loading": {
+            "kind": "text",
+            "source": "Loading watch sync"
+        },
+        "watch_sync_password": {
+            "kind": "text",
+            "source": "SerienStream password"
+        },
+        "watch_sync_pending": {
+            "kind": "text",
+            "source": "Linked · first sync pending"
+        },
+        "watch_sync_refresh": {
+            "kind": "text",
+            "source": "Refresh status"
+        },
+        "watch_sync_rejected": {
+            "kind": "text",
+            "source": "SerienStream did not accept the email or password."
+        },
+        "watch_sync_status_failed": {
+            "kind": "text",
+            "source": "Could not load watch sync status."
+        },
+        "watch_sync_synced": {
+            "kind": "text",
+            "source": "Watched episodes synced"
+        },
+        "watch_sync_title": {
+            "kind": "text",
+            "source": "SerienStream (s.to)"
+        },
+        "watch_sync_unavailable": {
+            "kind": "text",
+            "source": "Watch sync is unavailable."
+        },
+        "watch_sync_unlink": {
+            "kind": "text",
+            "source": "Unlink"
+        },
+        "watch_sync_unlink_failed": {
+            "kind": "text",
+            "source": "Could not unlink the account."
+        },
+        "watch_sync_unreachable": {
+            "kind": "text",
+            "source": "Could not reach SerienStream. Try again later."
+        }
+    },
+    "sourceLocale": "en",
+    "v": 1
+}

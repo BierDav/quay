@@ -27,6 +27,7 @@ import quay.data.download.masterAddress
 import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
 import quay.player.UnsupportedVideoException
+import quay.ui.i18n.quayString
 import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
@@ -37,6 +38,9 @@ import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
 import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
+import quay.ui.resources.Res
+import quay.ui.resources.player_close
+import quay.ui.resources.player_return
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.LocalTvMode
 import quay.web.cast.WebCastTargets
@@ -182,12 +186,16 @@ internal fun NowPlaying(
             if (platform.playerDock.docked) {
                 Box(
                     Modifier.fillMaxSize().clickable(
-                        onClickLabel = "Return to player",
+                        onClickLabel = quayString(Res.string.player_return),
                         onClick = platform.playerDock::expand,
                     ),
                 ) {
                     Box(Modifier.align(Alignment.TopEnd)) {
-                        PlayerIconButton(Icons.Rounded.Close, "Close player", platform::closePlayer)
+                        PlayerIconButton(
+                            Icons.Rounded.Close,
+                            quayString(Res.string.player_close),
+                            platform::closePlayer,
+                        )
                     }
                 }
             }

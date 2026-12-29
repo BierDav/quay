@@ -192,7 +192,7 @@ class PlayerResolutionTest {
             assertEquals(emptyList(), offered())
         }
         val casting = object : PlayerExtras {
-            override val elsewhere = PlayerElsewhere("Playing on TV", Icons.Rounded.CastConnected, playing = true)
+            override val elsewhere = PlayerElsewhere({ "Playing on TV" }, Icons.Rounded.CastConnected, playing = true)
         }
         player {
             open(this, extras = casting)

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Whether Schmäh can know this build's texts. The TV asks for translations of exactly its own catalogue, named by the digest of
-# core/ui's strings.xml, and only the builds of main upload theirs. So the file must be one that main has or had; with any other,
+# core/ui's strings.xml, and Schmäh reads the catalogue from main. So the file must be one that main has or had; with any other,
 # every text of the app would be English. Needs main's history (fetch-depth: 0).
 set -eu
 cd "$(dirname "$0")/../../../.."

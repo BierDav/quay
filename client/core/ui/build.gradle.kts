@@ -1,3 +1,6 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
 plugins {
     alias(libs.plugins.quay.cmp.library)
     alias(libs.plugins.schmaeh)
@@ -38,12 +41,38 @@ compose.resources {
     packageOfResClass = "quay.ui.resources"
 }
 
-// Quay's UI strings live in src/commonMain/composeResources/values/strings.xml (English, the source locale).
-// Schmäh turns them into a catalog, CI uploads it with `./gradlew :core:ui:uploadSchmaehCatalog` (needs
-// SCHMAEH_ADMIN_TOKEN), and the apps fetch the translations published for that exact catalog at runtime.
+// The app and Schmäh's Git importer must see the same catalog, including argument types and names.
 schmaeh {
     baseUrl = "https://schmaeh.quickme.at"
     project = "quay"
     channel = "stable"
     packageName = "quay.ui.i18n.generated"
 }
+
+val gitCatalog = rootProject.file("../catalog.json")
+val generatedCatalog =
+    layout.buildDirectory.file("schmaeh/catalog.json").map { file ->
+        val json = file.asFile.readText()
+        val entries = (JsonSlurper().parseText(json) as Map<*, *>)["entries"]
+        check(entries is Map<*, *> && entries.isNotEmpty()) { "Schmäh generated an empty catalog" }
+        JsonOutput.prettyPrint(json, true) + "\n"
+    }
+
+tasks.register("updateSchmaehCatalog") {
+    group = "schmaeh"
+    dependsOn("generateSchmaehCatalog")
+    doLast { gitCatalog.writeText(generatedCatalog.get()) }
+}
+
+val checkSchmaehCatalog =
+    tasks.register("checkSchmaehCatalog") {
+        group = "verification"
+        dependsOn("generateSchmaehCatalog")
+        doLast {
+            check(gitCatalog.isFile && gitCatalog.readText() == generatedCatalog.get()) {
+                "Run ./gradlew :core:ui:updateSchmaehCatalog from client and commit catalog.json"
+            }
+        }
+    }
+
+tasks.named("check") { dependsOn(checkSchmaehCatalog) }
