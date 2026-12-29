@@ -5,7 +5,7 @@
     <string name="nav_downloads">Downloads</string>
     <string name="nav_account">Account</string>
     <string name="search_placeholder">Search movies and shows</string>
-    <string name="attribution_data">Metadata from TMDB. Skip times from SkipDB (ODbL 1.0).</string>
+    <string name="attribution_data">Metadata from TMDB and TheTVDB.com. Skip times from SkipDB (ODbL 1.0).</string>
     <string name="account_library_synced">Library synced</string>
     <string name="account_library_syncing">Syncing library</string>
     <string name="account_library_offline">Offline · showing your saved library</string>

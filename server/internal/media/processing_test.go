@@ -153,7 +153,7 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 		packaging := claim(first.ID)
 
 		if _, failErr := q.MarkPackagingFailure(ctx, sqlcgen.MarkPackagingFailureParams{
-			ID: first.ID, PackagingID: &packaging, Reason: "Video packaging failed",
+			ID: first.ID, PackagingID: &packaging, Reason: "Video packaging failed", Final: attempt == 3,
 		}); failErr != nil {
 			t.Fatal(failErr)
 		}

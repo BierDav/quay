@@ -84,6 +84,13 @@ type Show struct {
 	Status           string
 	Genres           []Genre
 	Seasons          []SeasonSummary
+	LastEpisode      struct {
+		AirDate string `json:"air_date"`
+	} `json:"last_episode_to_air"`
+	ExternalIDs struct {
+		IMDb string `json:"imdb_id"`
+		TVDB int32  `json:"tvdb_id"`
+	} `json:"external_ids"`
 }
 
 // Movie is the localized response for a film.
@@ -166,7 +173,7 @@ func (c *Client) FindShow(ctx context.Context, imdbID string) (int32, error) {
 // GetShow fetches a series in the requested language.
 func (c *Client) GetShow(ctx context.Context, id int32, language string) (Show, error) {
 	var show Show
-	err := c.get(ctx, "/tv/"+strconv.Itoa(int(id)), url.Values{"language": {language}}, &show)
+	err := c.get(ctx, "/tv/"+strconv.Itoa(int(id)), url.Values{"language": {language}, "append_to_response": {"external_ids"}}, &show)
 	return show, err
 }
 

@@ -564,7 +564,32 @@ static void animateFullscreenTransitions(NSWindow *window) {
         }, "v@:@d");
 }
 
-static const void *FullscreenWatchKey = &FullscreenWatchKey;
+/**
+ * What listens to a window's fullscreen transitions, by the window's handle. It is kept here rather than on the
+ * window: a player closes along with its window, so unwatchFullscreen may come once the window is gone.
+ */
+static NSMutableDictionary<NSNumber *, NSArray *> *fullscreenWatches(void) {
+    static NSMutableDictionary *watches;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ watches = [NSMutableDictionary dictionary]; });
+    return watches;
+}
+
+/** Ends what watches the window that [handle] was, which is only a number here. On the main thread. */
+static void endFullscreenWatch(JavaVM *jvm, jlong handle) {
+    for (id observer in fullscreenWatches()[@(handle)]) {
+        if ([observer isKindOfClass:NSValue.class]) {
+            JNIEnv *env = NULL;
+            if ((*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_8) == JNI_OK ||
+                (*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&env, NULL) == JNI_OK) {
+                (*env)->DeleteGlobalRef(env, (jobject)[observer pointerValue]);
+            }
+        } else {
+            [NSNotificationCenter.defaultCenter removeObserver:observer];
+        }
+    }
+    [fullscreenWatches() removeObjectForKey:@(handle)];
+}
 
 /** Tells [listener] where the window is headed as soon as a fullscreen transition starts, and when it ends. */
 JNIEXPORT void JNICALL Java_quay_desktop_player_MacPlayerWindow_watchFullscreen(
@@ -597,28 +622,15 @@ JNIEXPORT void JNICALL Java_quay_desktop_player_MacPlayerWindow_watchFullscreen(
         }
         // The global reference goes with the observers when the player stops watching.
         [observers addObject:[NSValue valueWithPointer:target]];
-        objc_setAssociatedObject(window, FullscreenWatchKey, observers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        endFullscreenWatch(jvm, handle);
+        fullscreenWatches()[@(handle)] = observers;
     });
 }
 
 JNIEXPORT void JNICALL Java_quay_desktop_player_MacPlayerWindow_unwatchFullscreen(
     JNIEnv *env, jobject self, jlong handle
 ) {
-    NSWindow *window = windowFrom(handle);
     JavaVM *jvm = NULL;
     (*env)->GetJavaVM(env, &jvm);
-    onMain(^{
-        for (id observer in objc_getAssociatedObject(window, FullscreenWatchKey)) {
-            if ([observer isKindOfClass:NSValue.class]) {
-                JNIEnv *mainEnv = NULL;
-                if ((*jvm)->GetEnv(jvm, (void **)&mainEnv, JNI_VERSION_1_8) == JNI_OK ||
-                    (*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&mainEnv, NULL) == JNI_OK) {
-                    (*mainEnv)->DeleteGlobalRef(mainEnv, (jobject)[observer pointerValue]);
-                }
-            } else {
-                [NSNotificationCenter.defaultCenter removeObserver:observer];
-            }
-        }
-        objc_setAssociatedObject(window, FullscreenWatchKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    });
+    onMain(^{ endFullscreenWatch(jvm, handle); });
 }

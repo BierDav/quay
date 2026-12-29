@@ -59,7 +59,10 @@ type Server struct {
 	JWTKey           string
 	SyncEndpoint     string
 	TMDBToken        string
-	Drive            Drive
+	// TVDBKey is the API key for TheTVDB, which fills the gaps in TMDB's episode
+	// lists; empty leaves them.
+	TVDBKey string
+	Drive   Drive
 	// WebDir holds the browser app build served at the site root; empty or missing serves none.
 	WebDir string
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For header names the client (QUAY_TRUSTED_PROXIES:
@@ -261,6 +264,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		JWTKey:           getString(lookup, "QUAY_JWT_KEY", ""),
 		SyncEndpoint:     getString(lookup, "QUAY_SYNC_ENDPOINT", ""),
 		TMDBToken:        getString(lookup, "QUAY_TMDB_TOKEN", ""),
+		TVDBKey:          getString(lookup, "QUAY_TVDB_KEY", ""),
 		Drive:            drive,
 		WebDir:           getString(lookup, "QUAY_WEB_DIR", ""),
 		TrustedProxies:   proxies,
