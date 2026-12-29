@@ -301,7 +301,7 @@ func (s *Episodes) importTitle(ctx context.Context, kind model.TitleKind, tmdbID
 		year = &v
 	}
 	title, err := s.DB.Queries().UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
-		Kind: model.TitleKindShow, TmdbID: showEN.ID,
+		Kind: model.TitleKindShow, TmdbID: showEN.ID, ImdbID: present(showEN.ExternalIDs.IMDb),
 		OriginalTitle: showEN.OriginalName, OriginalLanguage: showEN.OriginalLanguage,
 		Name: localized(showEN.Name, showDE.Name), Overview: localized(showEN.Overview, showDE.Overview),
 		Tagline: localized(showEN.Tagline, showDE.Tagline), Genres: localizedGenres(showEN.Genres, showDE.Genres),

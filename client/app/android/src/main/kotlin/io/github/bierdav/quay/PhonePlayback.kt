@@ -115,8 +115,8 @@ internal class PhonePlayback(
     /** Whether the video plays on a Cast device rather than on the phone. */
     val isCasting: Boolean get() = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
 
-    /** The local video is playing or waiting for media with playback requested. */
-    val canEnterPip: Boolean
+    /** The local video is playing or waiting for media with playback requested, so it floats when the viewer leaves. */
+    val floatsOnLeave: Boolean
         get() = !isCasting && player.run {
             isPlaying || (playWhenReady && playbackState == Player.STATE_BUFFERING)
         }

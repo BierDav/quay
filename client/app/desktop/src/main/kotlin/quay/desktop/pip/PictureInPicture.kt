@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import dev.nucleusframework.mediaplayer.VideoPlayerState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import quay.desktop.MacNative
 
@@ -43,6 +44,10 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
 
     /** True from entering until the video is back in the window: don't draw the video meanwhile. */
     val isActive: Boolean get() = phase != PipPhase.INACTIVE
+
+    /** Asked for before the player had a video to show: it goes to the panel as soon as there is one. */
+    internal var awaitsVideo by mutableStateOf(false)
+        private set
 
     /** Whether this Mac offers picture in picture (PIP.framework present and the helpers loaded). */
     val isSupported: Boolean = MacNative.loaded && runCatching { MacPip.pipSupported() }.getOrDefault(false)
@@ -74,7 +79,10 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
             playing(),
             ::onEvent,
         )
-        if (entered) phase = PipPhase.ACTIVE
+        if (entered) {
+            phase = PipPhase.ACTIVE
+            awaitsVideo = false
+        }
         return entered
     }
 
@@ -84,7 +92,11 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
     }
 
     fun toggle() {
-        if (isActive) exit() else enter(videoRect)
+        when {
+            isActive -> exit()
+            awaitsVideo -> awaitsVideo = false
+            !enter(videoRect) -> awaitsVideo = true
+        }
     }
 
     /** Where the video returns to; keep it current (e.g. from `onGloballyPositioned`) when it is not the window. */
@@ -172,6 +184,12 @@ internal fun rememberMacPictureInPicture(
             pip.publish(currentPlaying())
         }
     }
+    LaunchedEffect(pip) {
+        // Nothing tells when the player has its video, so ask until it does.
+        snapshotFlow { pip.awaitsVideo }.collectLatest {
+            while (pip.awaitsVideo && !pip.enter(pip.videoRect)) delay(VIDEO_INTERVAL_MS)
+        }
+    }
     DisposableEffect(pip) {
         onDispose { pip.exit() }
     }
@@ -179,3 +197,4 @@ internal fun rememberMacPictureInPicture(
 }
 
 private const val PROGRESS_INTERVAL_MS = 5_000L
+private const val VIDEO_INTERVAL_MS = 200L

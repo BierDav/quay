@@ -388,7 +388,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31) enterPip()
+        if (Build.VERSION.SDK_INT < 31 && playback?.floatsOnLeave == true) enterPip()
     }
 
     override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
@@ -420,9 +420,10 @@ class PhonePlaybackActivity : ComponentActivity() {
         updatePip()
     }
 
+    /** Floats the video, playing or not; one that plays on a Cast device stays there. */
     private fun enterPip(): Boolean {
         if (pipTransition || isInPictureInPictureMode) return true
-        if (!supportsPip || isFinishing || playback?.canEnterPip != true) return false
+        if (!supportsPip || isFinishing || playback?.isCasting != false) return false
         val params = pipParams() ?: return false
         pipTransition = true
         val entered = runCatching { enterPictureInPictureMode(params.androidParams()) }.getOrDefault(false)
@@ -443,7 +444,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         val session = playback ?: return null
         val player = session.player
         val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty } ?: lastPipParams?.rect
-        return PipParams(player.videoSize.aspect(), rect, autoEnter = session.canEnterPip)
+        return PipParams(player.videoSize.aspect(), rect, autoEnter = session.floatsOnLeave)
     }
 
     private data class PipParams(val aspect: Rational, val rect: Rect?, val autoEnter: Boolean) {

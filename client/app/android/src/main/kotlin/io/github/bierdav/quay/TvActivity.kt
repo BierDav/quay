@@ -175,7 +175,7 @@ class TvActivity : ComponentActivity() {
                     pip = pip || !player.dock.full,
                     canUsePip = false,
                     close = player::close,
-                    onBack = { if (playback.canEnterPip) player.dock.dock() else player.close() },
+                    onBack = { if (playback.floatsOnLeave) player.dock.dock() else player.close() },
                     enterPip = {},
                     onVideoView = {},
                     keys = player.keys,
@@ -257,7 +257,7 @@ class TvActivity : ComponentActivity() {
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val playback = player.playback?.takeIf { it.canEnterPip } ?: return
+        val playback = player.playback?.takeIf { it.floatsOnLeave } ?: return
         if (!supportsPip || isFinishing || isInPictureInPictureMode) return
         runCatching { enterPictureInPictureMode(pipParams(playback.player.videoSize.aspect())) }
     }
