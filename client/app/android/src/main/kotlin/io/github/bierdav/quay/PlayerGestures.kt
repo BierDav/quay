@@ -32,7 +32,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.StringResource
+import quay.ui.i18n.quayString
 import quay.ui.player.VideoZoom
+import quay.ui.resources.Res
+import quay.ui.resources.connect_volume
+import quay.ui.resources.player_brightness
+import quay.ui.resources.player_decrease_brightness
+import quay.ui.resources.player_decrease_volume
+import quay.ui.resources.player_increase_brightness
+import quay.ui.resources.player_increase_volume
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -71,9 +80,13 @@ internal fun VideoZoom.translationX(insets: VideoDisplayInsets): Float = when (t
     VideoZoom.FIT, VideoZoom.HEIGHT, VideoZoom.SCREEN -> 0f
 }
 
-internal enum class PlayerLevel(val label: String) {
-    BRIGHTNESS("Brightness"),
-    VOLUME("Volume"),
+internal enum class PlayerLevel(val label: StringResource, val increase: StringResource, val decrease: StringResource) {
+    BRIGHTNESS(
+        Res.string.player_brightness,
+        Res.string.player_increase_brightness,
+        Res.string.player_decrease_brightness,
+    ),
+    VOLUME(Res.string.connect_volume, Res.string.player_increase_volume, Res.string.player_decrease_volume),
 }
 
 internal data class LevelFeedback(val level: PlayerLevel, val fraction: Float)
@@ -123,14 +136,15 @@ internal class PlayerLevels(private val activity: Activity) {
  * What the brightness and volume swipes do, as accessibility actions; the shared player puts them on the video with
  * its own seeks, as the video's node can carry only one list of them.
  */
+@Composable
 internal fun levelActions(levels: PlayerLevels): List<CustomAccessibilityAction> =
     PlayerLevel.entries.flatMap { level ->
         listOf(
-            CustomAccessibilityAction("Increase " + level.label.lowercase()) {
+            CustomAccessibilityAction(quayString(level.increase)) {
                 levels.adjust(level, .1f)
                 true
             },
-            CustomAccessibilityAction("Decrease " + level.label.lowercase()) {
+            CustomAccessibilityAction(quayString(level.decrease)) {
                 levels.adjust(level, -.1f)
                 true
             },

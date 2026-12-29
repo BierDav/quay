@@ -50,6 +50,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import quay.data.model.MarkerKind
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.action_cancel
+import quay.ui.resources.skip_always
+import quay.ui.resources.skip_change
+import quay.ui.resources.skip_contribute
+import quay.ui.resources.skip_contribute_description
+import quay.ui.resources.skip_earlier
+import quay.ui.resources.skip_edit_credits
+import quay.ui.resources.skip_edit_intro
+import quay.ui.resources.skip_edit_preview
+import quay.ui.resources.skip_edit_recap
+import quay.ui.resources.skip_end
+import quay.ui.resources.skip_end_here
+import quay.ui.resources.skip_later
+import quay.ui.resources.skip_remove
+import quay.ui.resources.skip_save
+import quay.ui.resources.skip_saving
+import quay.ui.resources.skip_set_here
+import quay.ui.resources.skip_start
+import quay.ui.resources.skip_start_here
+import quay.ui.resources.skip_try
 import quay.ui.shared.tv.tvShowsOwnFocus
 
 /** What the first of the skip tools does now. */
@@ -68,19 +91,19 @@ internal fun SkipTools(skips: PlayerSkips, width: Dp) {
     val here = skips.here
     val first = when {
         draft != null && draft.endMs == null ->
-            SkipToolAction("Ends here", Icons.Rounded.ContentCut, skips::markEnd)
+            SkipToolAction(quayString(Res.string.skip_end_here), Icons.Rounded.ContentCut, skips::markEnd)
 
-        draft != null -> SkipToolAction("Try it", Icons.Rounded.PlayArrow) { skips.tryOut() }
+        draft != null -> SkipToolAction(quayString(Res.string.skip_try), Icons.Rounded.PlayArrow) { skips.tryOut() }
 
         suggestion != null -> SkipToolAction(
-            "Always skip ${timestamp(suggestion.first)} – ${timestamp(suggestion.last)}",
+            quayString(Res.string.skip_always, timestamp(suggestion.first), timestamp(suggestion.last)),
             Icons.Rounded.ContentCut,
             skips::takeSuggestion,
         )
 
-        here != null -> SkipToolAction("Edit ${here.kind.label.lowercase()}", Icons.Rounded.Edit) { skips.edit(here) }
+        here != null -> SkipToolAction(editLabel(here.kind), Icons.Rounded.Edit) { skips.edit(here) }
 
-        else -> SkipToolAction("Skip starts here", Icons.Rounded.ContentCut, skips::markStart)
+        else -> SkipToolAction(quayString(Res.string.skip_start_here), Icons.Rounded.ContentCut, skips::markStart)
     }
     val labelsOnly = draft?.endMs != null && width < 1100.dp
     val compact = width < 600.dp && draft == null && suggestion == null
@@ -88,33 +111,43 @@ internal fun SkipTools(skips: PlayerSkips, width: Dp) {
     if (draft != null) SkipDraftTools(skips, draft, labelsOnly)
 }
 
+@Composable
+private fun editLabel(kind: MarkerKind): String = quayString(
+    when (kind) {
+        MarkerKind.INTRO -> Res.string.skip_edit_intro
+        MarkerKind.RECAP -> Res.string.skip_edit_recap
+        MarkerKind.OUTRO -> Res.string.skip_edit_credits
+        MarkerKind.PREVIEW, MarkerKind.UNKNOWN -> Res.string.skip_edit_preview
+    },
+)
+
 /** What there is to do with a skip that is being set, after trying it out. */
 @Composable
 private fun SkipDraftTools(skips: PlayerSkips, draft: SkipDraft, labelsOnly: Boolean) {
     val end = draft.endMs
     if (end != null) {
         if (draft.changed) {
-            val label = if (skips.saving) "Saving…" else "Save"
+            val label = quayString(if (skips.saving) Res.string.skip_saving else Res.string.skip_save)
             LabelChip(label, Icons.Rounded.Check.takeUnless { labelsOnly }, { skips.save(contribute = false) })
         }
         if (skips.canContribute && (draft.changed || draft.original?.manual == true)) {
             LabelChip(
-                "Contribute",
+                quayString(Res.string.skip_contribute),
                 Icons.Rounded.CloudUpload.takeUnless { labelsOnly },
                 { skips.save(contribute = true) },
-                description = "Save and contribute to SkipDB",
+                description = quayString(Res.string.skip_contribute_description),
             )
         }
     }
-    val kind = draft.kind.label
+    val kind = quayString(draft.kind.label)
     val swap = Icons.Rounded.SwapHoriz.takeUnless { labelsOnly }
-    LabelChip(kind, swap, skips::nextKind, description = "$kind, change what is skipped")
-    TimeStepper("Start", draft.startMs, move = skips::nudgeStart, setHere = skips::markStart)
-    if (end != null) TimeStepper("End", end, move = skips::nudgeEnd, setHere = skips::markEnd)
+    LabelChip(kind, swap, skips::nextKind, description = quayString(Res.string.skip_change, kind))
+    TimeStepper(quayString(Res.string.skip_start), draft.startMs, move = skips::nudgeStart, setHere = skips::markStart)
+    if (end != null) TimeStepper(quayString(Res.string.skip_end), end, move = skips::nudgeEnd, setHere = skips::markEnd)
     if (draft.original?.manual == true) {
-        LabelChip("Remove skip", Icons.Rounded.DeleteOutline, skips::remove, compact = true)
+        LabelChip(quayString(Res.string.skip_remove), Icons.Rounded.DeleteOutline, skips::remove, compact = true)
     }
-    LabelChip("Cancel", Icons.Rounded.Close, skips::discard, compact = true)
+    LabelChip(quayString(Res.string.action_cancel), Icons.Rounded.Close, skips::discard, compact = true)
 }
 
 /**
@@ -131,10 +164,10 @@ private fun TimeStepper(
 ) {
     val time = preciseTimestamp(atMs)
     Row(modifier.playerBackdrop(CircleShape), verticalAlignment = Alignment.CenterVertically) {
-        StepperPart("$label earlier", { move(false) }) { ink ->
+        StepperPart(quayString(Res.string.skip_earlier, label), { move(false) }) { ink ->
             Icon(Icons.Rounded.Remove, contentDescription = null, Modifier.size(20.dp), tint = ink)
         }
-        StepperPart("$label $time, set it to where the video is", setHere) { ink ->
+        StepperPart(quayString(Res.string.skip_set_here, label, time), setHere) { ink ->
             Text(
                 "$label $time",
                 Modifier.padding(horizontal = 4.dp),
@@ -143,7 +176,7 @@ private fun TimeStepper(
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             )
         }
-        StepperPart("$label later", { move(true) }) { ink ->
+        StepperPart(quayString(Res.string.skip_later, label), { move(true) }) { ink ->
             Icon(Icons.Rounded.Add, contentDescription = null, Modifier.size(20.dp), tint = ink)
         }
     }
@@ -196,7 +229,12 @@ internal fun SkipNotePill(note: SkipNote, modifier: Modifier = Modifier) {
             tint = playerInk,
         )
         Spacer(Modifier.width(8.dp))
-        Text(note.text, color = playerInk, style = MaterialTheme.typography.labelLarge)
+        val text = when {
+            note.kind != null -> quayString(note.text, quayString(note.kind.label))
+            note.reason != null -> quayString(note.text, note.reason)
+            else -> quayString(note.text)
+        }
+        Text(text, color = playerInk, style = MaterialTheme.typography.labelLarge)
     }
 }
 

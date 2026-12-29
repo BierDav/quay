@@ -51,6 +51,7 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import quay.player.PlaybackPhase
+import quay.ui.i18n.quayString
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
@@ -64,6 +65,10 @@ import quay.ui.player.VideoZoom
 import quay.ui.player.playerInsets
 import quay.ui.player.rememberPlayerHud
 import quay.ui.player.rememberPlayerSkips
+import quay.ui.resources.Res
+import quay.ui.resources.player_pip
+import quay.ui.resources.player_playing_cast
+import quay.ui.resources.player_playing_on
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.ProvideArtwork
@@ -156,7 +161,7 @@ internal fun PhonePlayerScreen(
                         level = it
                     }
                 },
-                videoActions = if (tv) emptyList() else remember(levels) { levelActions(levels) },
+                videoActions = if (tv) emptyList() else levelActions(levels),
                 overlay = {
                     PlayerLevelHud(
                         level,
@@ -224,9 +229,10 @@ private class PhonePlayerExtras(
     override val elsewhere: PlayerElsewhere?
         get() = if (cast.connected && playback.castable) {
             PlayerElsewhere(
-                cast.deviceName?.let {
-                    "Playing on $it"
-                } ?: "Playing on a Cast device",
+                {
+                    cast.deviceName?.let { quayString(Res.string.player_playing_on, it) }
+                        ?: quayString(Res.string.player_playing_cast)
+                },
                 Icons.Rounded.CastConnected,
             )
         } else {
@@ -237,7 +243,7 @@ private class PhonePlayerExtras(
     override fun RowScope.Actions() {
         // While casting there is no video on the phone to keep watching in a window.
         if (canUsePip && !cast.connected && playback.status.showsPause) {
-            PlayerIconButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture", enterPip)
+            PlayerIconButton(Icons.Rounded.PictureInPictureAlt, quayString(Res.string.player_pip), enterPip)
         }
     }
 

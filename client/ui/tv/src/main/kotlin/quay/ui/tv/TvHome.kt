@@ -26,6 +26,7 @@ import androidx.paging.compose.itemKey
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.HomeRowDTO
@@ -33,6 +34,14 @@ import quay.data.model.TitleId
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
 import quay.telemetry.Usage
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.home_retry_suggestions
+import quay.ui.resources.home_your_library
+import quay.ui.resources.home_your_watchlist
+import quay.ui.resources.title_continue_watching
+import quay.ui.resources.tv_loading_library
+import quay.ui.resources.tv_loading_suggestions
 import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
@@ -180,7 +189,7 @@ private fun LazyListScope.homeRows(
     if (continueWatching.isNotEmpty()) {
         item(key = "continue") {
             TvShelf(
-                title = "Continue watching",
+                title = quayString(Res.string.title_continue_watching),
                 focus = focus,
                 focusKeys = continueWatching.map { "continue:${it.title.id.value}" },
             ) {
@@ -206,13 +215,13 @@ private fun LazyListScope.homeRows(
         }
     }
     val database = store.session.database
-    librarySection("watchlist", "Your watchlist", watchlisted, language, focus, callbacks) {
+    librarySection("watchlist", Res.string.home_your_watchlist, watchlisted, language, focus, callbacks) {
         database.read { titles().placeInWatchlist(store.profileId, it) }
     }
     if (library.titles.loadingFirstPage) {
-        item(key = "library-loading") { TvRowMessage("Loading your library…") }
+        item(key = "library-loading") { TvRowMessage(quayString(Res.string.tv_loading_library)) }
     } else {
-        librarySection("library", "Your library", library.titles, language, focus, callbacks) {
+        librarySection("library", Res.string.home_your_library, library.titles, language, focus, callbacks) {
             database.read { titles().placeInLibrary(it) }
         }
     }
@@ -221,7 +230,7 @@ private fun LazyListScope.homeRows(
 /** A row of library titles; [placeOf] says where in it one is, for the one that takes focus again. */
 private fun LazyListScope.librarySection(
     key: String,
-    title: String,
+    title: StringResource,
     titles: LazyPagingItems<TitleSummary>,
     language: String,
     focus: TvFocusMemory,
@@ -235,7 +244,7 @@ private fun LazyListScope.librarySection(
         ScrollToRestoredFocus(focus, row, titles) { focused ->
             if (focused.startsWith(prefix)) placeOf(TitleId(focused.removePrefix(prefix))) else null
         }
-        TvShelf(title, state = row, restoreFocus = false) {
+        TvShelf(quayString(title), state = row, restoreFocus = false) {
             items(titles.itemCount, key = titles.itemKey { it.id.value }) { index ->
                 val summary = titles.at(index)
                 if (summary == null) {
@@ -284,10 +293,10 @@ private fun LazyListScope.feedRows(feed: HomeFeedState, focus: TvFocusMemory, ca
                 TvButton(
                     onClick = feed.loadNextPage,
                     modifier = Modifier.restorableFocus(focus, "feed-retry"),
-                ) { Text("Retry suggestions") }
+                ) { Text(quayString(Res.string.home_retry_suggestions)) }
             }
         } else {
-            TvRowMessage("Loading suggestions…")
+            TvRowMessage(quayString(Res.string.tv_loading_suggestions))
         }
     }
 }

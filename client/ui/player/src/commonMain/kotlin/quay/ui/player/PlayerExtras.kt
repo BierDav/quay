@@ -77,7 +77,7 @@ interface PlayerExtras {
  * button drives the session's player as usual.
  */
 class PlayerElsewhere(
-    val label: String,
+    val label: @Composable () -> String,
     val icon: ImageVector,
     val playing: Boolean? = null,
     val togglePlay: (() -> Unit)? = null,

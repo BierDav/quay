@@ -148,6 +148,8 @@ import quay.ui.resources.title_season
 import quay.ui.resources.title_seasons
 import quay.ui.resources.title_seasons_one
 import quay.ui.resources.title_status
+import quay.ui.resources.title_storage_video
+import quay.ui.resources.title_storage_videos
 import quay.ui.resources.title_trailer
 import quay.ui.resources.title_watch_now
 import quay.ui.resources.title_watched
@@ -1051,7 +1053,11 @@ private fun SeasonEpisodes(
                 }
             }
             Text(
-                "${seasonEpisodes.size} episodes",
+                if (seasonEpisodes.size == 1) {
+                    quayString(Res.string.title_storage_video)
+                } else {
+                    quayString(Res.string.title_storage_videos, seasonEpisodes.size)
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

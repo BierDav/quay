@@ -93,7 +93,7 @@ jobs:
             client/app/tizen/rootfs-build.tar.gz
           compression-level: 0
 
-  # Schmäh translates only texts that main has uploaded.
+  # Schmäh translates texts from main.
   texts:
     name: Texts are main's
     runs-on: ubuntu-latest

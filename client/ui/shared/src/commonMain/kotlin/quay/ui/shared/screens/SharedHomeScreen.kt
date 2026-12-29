@@ -68,6 +68,7 @@ import quay.ui.resources.Res
 import quay.ui.resources.home_retry_suggestions
 import quay.ui.resources.home_your_library
 import quay.ui.resources.home_your_watchlist
+import quay.ui.resources.search_trending
 import quay.ui.resources.title_continue_watching
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
@@ -90,6 +91,7 @@ import quay.ui.shared.tv.tvSnapScroll
 data class ContinueWatchingItem(val title: TitleSummary, val progressFraction: Float?, val nextEpisodeHint: String?)
 
 private const val NO_NEXT_PAGE = -1L
+private const val TRENDING_SOURCE = "trending/all/week"
 
 /** The personalized Home feed: hero items plus paged rows, as loaded by [rememberHomeFeedState]. */
 data class HomeFeedState(
@@ -176,7 +178,11 @@ fun rememberHomeFeedState(
         }
     }
 
-    val effectiveRows = remember(rows, disliked) { filterHomeRows(rows, disliked.catalogIds) }
+    // Schmäh may supply a translation after the fallback row was fetched.
+    val trending = quayString(Res.string.search_trending)
+    val effectiveRows = remember(rows, disliked, trending) {
+        filterHomeRows(rows, disliked.catalogIds, trending)
+    }
     val lastRow = effectiveRows.lastOrNull()?.let(::feedRowKey)
     LaunchedEffect(listState, platform, langTag, nextPage, failed, lastRow) {
         if (failed || nextPage == NO_NEXT_PAGE) return@LaunchedEffect
@@ -207,11 +213,15 @@ private fun visibleHomeHeroes(
     heroes.filterNot { it.titleId in disliked.libraryIds || (it.kind.value to it.tmdbId) in disliked.catalogIds }
         .ifEmpty { fallbackLibraryHeroes(titles.filterNot { it.id.value in disliked.libraryIds }, language) }
 
-private fun filterHomeRows(rows: List<HomeRowDTO>, disliked: Set<Pair<String, Int>>): List<HomeRowDTO> =
-    rows.mapNotNull { row ->
-        val items = row.items.filterNot { (it.kind.value to it.tmdbId) in disliked }
-        items.takeIf { it.isNotEmpty() }?.let { row.copy(items = it) }
-    }
+private fun filterHomeRows(
+    rows: List<HomeRowDTO>,
+    disliked: Set<Pair<String, Int>>,
+    trending: String,
+): List<HomeRowDTO> = rows.mapNotNull { row ->
+    val items = row.items.filterNot { (it.kind.value to it.tmdbId) in disliked }
+    val title = if (row.source == TRENDING_SOURCE && row.title.isEmpty()) trending else row.title
+    items.takeIf { it.isNotEmpty() }?.let { row.copy(title = title, items = it) }
+}
 
 private suspend fun fallbackTrendingRow(platform: QuayPlatformBridge, langTag: String): List<HomeRowDTO> {
     val items = try {
@@ -224,9 +234,9 @@ private suspend fun fallbackTrendingRow(platform: QuayPlatformBridge, langTag: S
     if (items.isEmpty()) return emptyList()
     return listOf(
         HomeRowDTO(
-            title = "Trending now",
+            title = "", // Localized by rememberHomeFeedState.
             style = HomeRowDTO.Style.POSTER,
-            source = "trending/all/week",
+            source = TRENDING_SOURCE,
             items = items,
         ),
     )

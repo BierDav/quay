@@ -127,6 +127,7 @@ class PlayerSkipToolsTest {
         val answers = CompletableDeferred<Unit>().also { bed.answers = it }
         tap("Save")
         bed.await(this, "the server is asked") { bed.requests.isNotEmpty() }
+        bed.await(this, "the editor shows that the save is pending") { shows("Saving…") }
         press(Key.Escape)
         press(Key.I)
         bed.await(this, "the next one is set") { shows("Try it") }

@@ -151,6 +151,18 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.action_back
+import quay.ui.resources.player_back
+import quay.ui.resources.player_forward
+import quay.ui.resources.player_fullscreen
+import quay.ui.resources.player_leave_fullscreen
+import quay.ui.resources.player_retry_in
+import quay.ui.resources.player_retrying
+import quay.ui.resources.player_toggle_controls
+import quay.ui.resources.player_try_now
+import quay.ui.resources.player_video
 import quay.ui.shared.ArtworkImage
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.tv.LocalTvMode
@@ -531,20 +543,24 @@ private fun PlayerTapLayer(
     gestureModifier: Modifier = Modifier,
     hostActions: List<CustomAccessibilityAction> = emptyList(),
 ) {
+    val video = quayString(Res.string.player_video)
+    val toggle = quayString(Res.string.player_toggle_controls)
+    val back = quayString(Res.string.player_back)
+    val forward = quayString(Res.string.player_forward)
     var touched by remember { mutableStateOf(false) }
     Box(
         modifier.semantics {
-            contentDescription = "Video"
-            onClick("Show or hide player controls") {
+            contentDescription = video
+            onClick(toggle) {
                 hud.toggle()
                 true
             }
             customActions = listOf(
-                CustomAccessibilityAction("Back 10 seconds") {
+                CustomAccessibilityAction(back) {
                     hud.seek(-SEEK_STEP_MS)
                     true
                 },
-                CustomAccessibilityAction("Forward 10 seconds") {
+                CustomAccessibilityAction(forward) {
                     hud.seek(SEEK_STEP_MS)
                     true
                 },
@@ -1199,7 +1215,7 @@ private fun RowScope.PlayerTopBarButtons(
     if (extras.hasConnect && !tv) {
         PlayerIconButton(
             extras.connectIcon,
-            "Play on",
+            quayString(PlayerPanel.CONNECT.title),
             { hud.openPanel(PlayerPanel.CONNECT) },
             Modifier.focusRequester(hud.panelOpeners.getValue(PlayerPanel.CONNECT)),
         )
@@ -1207,20 +1223,20 @@ private fun RowScope.PlayerTopBarButtons(
     if (!tv) with(extras) { Actions() }
     PlayerIconButton(
         Icons.Rounded.ClosedCaption,
-        "Audio and subtitles",
+        quayString(PlayerPanel.TRACKS.title),
         { hud.openPanel(PlayerPanel.TRACKS) },
         Modifier.focusRequester(hud.panelOpeners.getValue(PlayerPanel.TRACKS)),
     )
     PlayerIconButton(
         Icons.Rounded.Settings,
-        "Playback settings",
+        quayString(PlayerPanel.SETTINGS.title),
         { hud.openPanel(PlayerPanel.SETTINGS) },
         Modifier.focusRequester(hud.panelOpeners.getValue(PlayerPanel.SETTINGS)),
     )
     if (window.canFullscreen && !tv) {
         PlayerIconButton(
             if (fullscreen.active) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-            if (fullscreen.active) "Exit full screen" else "Full screen",
+            quayString(if (fullscreen.active) Res.string.player_leave_fullscreen else Res.string.player_fullscreen),
             fullscreen::toggle,
         )
     }
@@ -1350,11 +1366,12 @@ private fun PlayerBackButton(title: String, episode: String?, click: () -> Unit,
     val source = remember { MutableInteractionSource() }
     val fill = focusFill(source)
     val ink = inkOver(fill)
+    val back = quayString(Res.string.action_back)
     Box(
         modifier.height(BackButtonHeight)
             .pointerHoverIcon(PointerIcon.Hand)
             .tvShowsOwnFocus()
-            .clickable(source, indication = null, role = Role.Button, onClickLabel = "Back", onClick = click),
+            .clickable(source, indication = null, role = Role.Button, onClickLabel = back, onClick = click),
         contentAlignment = Alignment.CenterStart,
     ) {
         HoverGlass(source, CircleShape, fill, Modifier.matchParentSize())
@@ -1362,7 +1379,7 @@ private fun PlayerBackButton(title: String, episode: String?, click: () -> Unit,
             Modifier.padding(start = BackIconInset, end = BackButtonEnd),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = ink)
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = back, tint = ink)
             Text(
                 buildAnnotatedString {
                     append(title)
@@ -1455,7 +1472,13 @@ private fun PlayerErrorCard(message: String, retryAt: Long?, retryNow: () -> Uni
         value = null
     }
     val left = secondsLeft
-    val status = if (retryAt == null || left == null) "Trying again…" else "Trying again in $left s"
+    val status = if (retryAt == null ||
+        left == null
+    ) {
+        quayString(Res.string.player_retrying)
+    } else {
+        quayString(Res.string.player_retry_in, left)
+    }
     Row(
         modifier.widthIn(max = ErrorCardMaxWidth)
             .playerBackdrop(RoundedCornerShape(20.dp), playerShade)
@@ -1484,7 +1507,11 @@ private fun PlayerErrorCard(message: String, retryAt: Long?, retryNow: () -> Uni
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Try now", color = playerInk, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    quayString(Res.string.player_try_now),
+                    color = playerInk,
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         }
     }
@@ -1578,7 +1605,7 @@ private fun ElsewhereBadge(elsewhere: PlayerElsewhere, modifier: Modifier = Modi
     ) {
         Icon(elsewhere.icon, contentDescription = null, tint = playerInk, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
-        Text(elsewhere.label, color = playerInk, style = MaterialTheme.typography.labelLarge)
+        Text(elsewhere.label(), color = playerInk, style = MaterialTheme.typography.labelLarge)
     }
 }
 
