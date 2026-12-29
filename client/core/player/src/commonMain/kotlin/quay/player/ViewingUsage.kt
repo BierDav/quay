@@ -28,7 +28,10 @@ internal class ViewingUsage(
     @OptIn(ExperimentalUuidApi::class)
     private val id = Uuid.random().toString()
     private var scope: CoroutineScope? = null
-    private var session: UsageSession? = null
+    private var session: UsageSession? = allowed()
+
+    /** Since when it is measured; null if from before it was opened. */
+    private var since: TimeMark? = null
     private var playingSince: TimeMark? = null
     private var played = Duration.ZERO
     private var first = true
@@ -44,7 +47,6 @@ internal class ViewingUsage(
 
     init {
         Usage.playerOpen(true)
-        renew()
     }
 
     fun follow(scope: CoroutineScope) {
@@ -63,15 +65,18 @@ internal class ViewingUsage(
      * nobody's business, and neither is it what the next profile watched.
      */
     private fun renew() {
-        val now = Usage.session.value?.takeIf { it.profileId == subject.profileId }
+        val now = allowed()
         if (now === session) return
         session = now
+        since = clock.markNow()
         seeking?.cancel()
         seeking = null
         startup = null
         forget()
         if (playingSince != null) playingSince = clock.markNow()
     }
+
+    private fun allowed() = Usage.session.value?.takeIf { it.profileId == subject.profileId }
 
     private fun forget() {
         played = Duration.ZERO
@@ -89,6 +94,8 @@ internal class ViewingUsage(
 
     fun waited(wait: PlaybackWait) {
         renew()
+        // It began before that.
+        if (since?.let { wait.duration > it.elapsedNow() } == true) return
         when (wait) {
             is PlaybackWait.Startup -> startup = wait.duration
 
