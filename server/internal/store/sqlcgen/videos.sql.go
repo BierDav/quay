@@ -1047,19 +1047,25 @@ func (q *Queries) MarkCropChecked(ctx context.Context, arg MarkCropCheckedParams
 }
 
 const markPackagingFailure = `-- name: MarkPackagingFailure :execrows
-UPDATE videos SET state = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END,
-    packaging_id = NULL, lease_until = NULL, error = $3::text, updated_at = now()
+UPDATE videos SET state = CASE WHEN $3::boolean THEN 'failed' ELSE 'queued' END,
+    packaging_id = NULL, lease_until = NULL, error = $4::text, updated_at = now()
 WHERE id = $1 AND packaging_id = $2 AND state = 'packaging'
 `
 
 type MarkPackagingFailureParams struct {
 	ID          uuid.UUID
 	PackagingID *uuid.UUID
+	Final       bool
 	Reason      string
 }
 
 func (q *Queries) MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markPackagingFailure, arg.ID, arg.PackagingID, arg.Reason)
+	result, err := q.db.Exec(ctx, markPackagingFailure,
+		arg.ID,
+		arg.PackagingID,
+		arg.Final,
+		arg.Reason,
+	)
 	if err != nil {
 		return 0, err
 	}

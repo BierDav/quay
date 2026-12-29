@@ -46,6 +46,10 @@ const (
 // whose lease ran out before it could be renewed.
 var errLeaseLost = errors.New("packaging lease lost")
 
+// errNoVideo rejects a source without a picture, such as the sound of a video
+// whose streams were saved apart. No other attempt can package it.
+var errNoVideo = errors.New("source has no video stream")
+
 // RunWorker packages queued uploads until ctx ends. Any number of workers can
 // package side by side, since each claims a video of its own. Unless
 // PackageOnly is set, it also retries object cleanup, makes the seek bar's
@@ -148,8 +152,13 @@ func (s *Service) runJob(ctx context.Context, scratch string, job sqlcgen.ClaimV
 	if interrupted {
 		return recoveryErr
 	}
-	if job.State == model.VideoStateUploading && recoveryErr == nil && (errors.Is(err, errNotStreamable) || errors.Is(err, errUploadStalled)) {
+	if job.State == model.VideoStateUploading && recoveryErr == nil && (errors.Is(err, errNotStreamable) || errors.Is(err, errUploadStalled) || errors.Is(err, errNoVideo)) {
 		logger.Info("packaging the video once its upload is complete", "video_id", job.ID, "reason", err)
+		return nil
+	}
+	if errors.Is(err, errNoVideo) && recoveryErr == nil {
+		// The file is at fault, not the server: whoever sent it reads why on the video.
+		logger.Warn("rejected an upload without a picture", "video_id", job.ID)
 		return nil
 	}
 	return fmt.Errorf("package video %s: %w", job.ID, errors.Join(err, recoveryErr))
@@ -312,13 +321,17 @@ func (s *Service) failPackage(
 			}
 			return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true})
 		}
+		final, reason := job.Attempts >= 3, "Video packaging failed"
+		if errors.Is(cause, errNoVideo) {
+			final, reason = true, "The file has no picture, only sound or subtitles"
+		}
 		count, err := q.MarkPackagingFailure(ctx, sqlcgen.MarkPackagingFailureParams{
-			ID: job.ID, PackagingID: &attempt, Reason: "Video packaging failed",
+			ID: job.ID, PackagingID: &attempt, Reason: reason, Final: final,
 		})
 		if err != nil {
 			return err
 		}
-		if count == 1 && job.Attempts >= 3 {
+		if count == 1 && final {
 			if err := scheduleSourceCleanup(ctx, q, job.ID, nil); err != nil {
 				return err
 			}
@@ -664,7 +677,7 @@ func remuxSource(
 	out.Audio = audio.tracks()
 	subtitles := setPackageMetadata(out, probe)
 	if out.Video == nil {
-		return errors.New("source has no video stream")
+		return errNoVideo
 	}
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
 	if source != nil {

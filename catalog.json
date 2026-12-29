@@ -74,7 +74,7 @@
         },
         "attribution_data": {
             "kind": "text",
-            "source": "Metadata from TMDB. Skip times from SkipDB (ODbL 1.0)."
+            "source": "Metadata from TMDB and TheTVDB.com. Skip times from SkipDB (ODbL 1.0)."
         },
         "card_add_to_watchlist": {
             "kind": "text",

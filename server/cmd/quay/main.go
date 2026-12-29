@@ -44,6 +44,7 @@ import (
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/telemetry"
 	"github.com/BierDav/quay/server/internal/tmdb"
+	"github.com/BierDav/quay/server/internal/tvdb"
 	"github.com/BierDav/quay/server/internal/watchsync"
 	"github.com/BierDav/quay/server/internal/web"
 )
@@ -130,6 +131,9 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	if cfg.TMDBToken != "" {
 		tmdbClient := tmdb.New(cfg.TMDBToken)
 		episodes = &catalog.Episodes{DB: s, TMDB: tmdbClient}
+		if cfg.TVDBKey != "" {
+			episodes.TVDB = tvdb.New(cfg.TVDBKey)
+		}
 		homeFeed = &home.Service{
 			Queries: s.Queries(),
 			TMDB:    tmdbClient,
@@ -202,6 +206,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 			} else if n > 0 {
 				logger.Info("title logos backfilled", "updated", n)
 			}
+			episodes.RunRefresh(ctx, logger)
 		}()
 	}
 
