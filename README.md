@@ -51,27 +51,28 @@ write, and testing conventions enforced across `server/` and `client/`.
 ### Native updates
 
 The Client workflow publishes a full Android APK and macOS DMG each night
-at 01:17 UTC. Keep both Overdub archives with the release. They identify
-the builds that can receive updates.
+at 01:17 UTC, and after a push to `main` that an update cannot deliver.
+Keep both Overdub archives with the release. They identify the builds that
+can receive updates.
 
 After checks pass on a push to `main`, the workflow builds cumulative
-updates for the latest nightly, signs them with the repository's
+updates for the latest release, signs them with the repository's
 `QUAY_OVERDUB_KEY` secret and publishes them on the `overdub` branch.
 Quay downloads a matching update on startup and applies it on the next
-start. After an Overdub upgrade, publishing resumes with the first nightly
-built with that version. Install that nightly to receive the new updates.
+start.
 
-Updates cover the shared screens and Android TV screens. Changes outside
-those modules, including platform code and dependencies, ship in the next
-nightly. The workflow reports any changes Overdub refuses in the run summary.
+Updates cover the shared screens and Android TV screens. A change to
+anything else in the apps, such as `client/core`, the player, platform code,
+dependencies or Overdub itself, starts a native release in the same run. The
+run summary says what needed it. Once it is out, later updates build on it.
 Development builds and the web app run without Overdub.
 
-On Android, Android TV and macOS nightlies, open **Settings** and press the
+In Android, Android TV and macOS releases, open **Settings** and press the
 Quay version seven times to open **Developer options**. Choose a signed
 update for this build or the bundled version, select **Apply**, then fully
 quit and reopen Quay. On Android you can force-stop the app first. The
 choice stays on this device until you select **Automatic updates** or install
-another nightly. If a pinned update fails to start, Quay falls back to the
+another release. If a pinned update fails to start, Quay falls back to the
 bundled version.
 
 ### Testing without a device

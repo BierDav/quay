@@ -98,9 +98,10 @@ jobs:
           test "$RESULT" = success
 
   # A signed release APK with the server baked in, published next to the DMG so Obtainium can install and update it.
-  # Packaging does not wait for the checks; only publishing does.
+  # Besides every night, both packages are built after a push that `ota` below cannot bring to the installed apps.
   android-release:
-    if: github.event_name == 'schedule'
+    needs: ota
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.ota.outputs.native == 'true') }}
     runs-on: ubuntu-latest
     env:
       QUAY_VERSION: 0.1.${{ github.run_number }}
@@ -142,7 +143,8 @@ jobs:
           overwrite: true
 
   package-macos:
-    if: github.event_name == 'schedule'
+    needs: ota
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.ota.outputs.native == 'true') }}
     runs-on: macos-15
     env:
       QUAY_VERSION: 0.1.${{ github.run_number }}
@@ -178,10 +180,13 @@ jobs:
           # A rerun builds again and replaces the artifact from the attempt before.
           overwrite: true
 
-  # The DMG and the APK build alongside the checks; this publishes both once they are ready and every check passed.
+  # Publishes the DMG and the APK together. `ota` is skipped at night, which would skip this job too without a
+  # condition of its own, so it names what has to have passed.
   release:
     needs: [verify, package-macos, android-release]
-    if: github.event_name == 'schedule'
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'success' && needs.package-macos.result == 'success'
+      && needs.android-release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -224,9 +229,13 @@ jobs:
             done
           fi
 
+  # Brings a push to the installed apps as an update of the latest release. What an update cannot change sets
+  # `native`, and the jobs above build a new release.
   ota:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: verify
+    outputs:
+      native: ${{ steps.release.outputs.native || steps.updates.outputs.native || steps.apps.outputs.native }}
     concurrency:
       group: publish-overdub
       queue: max
@@ -241,24 +250,25 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Get the manifests of the latest nightly
-        id: nightly
+      - name: Get the manifests of the latest release
+        id: release
         working-directory: client
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           release=$(gh release view --json tagName,assets)
           if ! jq -e 'any(.assets[]; .name == "overdub-android.tgz")' <<< "$release"; then
-            echo "::notice::No Overdub host yet. Updates start with the first nightly."
+            echo "::notice::No Overdub host yet. Updates start with this release."
+            echo "native=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           tag=$(jq -er .tagName <<< "$release")
           version=${tag#v}
-          # This push may already be included in a newer nightly.
+          # This push may already be included in a newer release.
           [[ "$version" =~ ^0\.1\.([0-9]+)$ ]]
           if (( GITHUB_RUN_NUMBER <= BASH_REMATCH[1] )); then exit 0; fi
           # Overdub uses the directory name as the signed update label. The manifests inside
-          # still identify the exact nightly the update can run on.
+          # still identify the exact release the update can run on.
           version="0.1.$GITHUB_RUN_NUMBER"
           overdub=$(awk -F '"' '/^overdub = "/ {print $2}' gradle/libs.versions.toml)
           dir="ui/shared/overdub/$version"
@@ -268,36 +278,61 @@ jobs:
               tar -xz -C "$dir" "$target.manifest" "$target.libraries"
             # Overdub can change its manifest format between releases.
             if ! grep -Fxq "at.quickme.overdub:overdub-runtime:$overdub" "$dir/$target.libraries"; then
-              echo "::notice::Waiting for a nightly built with Overdub $overdub."
+              echo "::notice::Updates need a release built with Overdub $overdub."
+              echo "native=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           done
-          echo "overdub=$overdub" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "overdub=$overdub"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build cumulative updates for the APK and DMG
-        if: steps.nightly.outputs.version
+        id: updates
+        if: steps.release.outputs.version
         working-directory: client
         env:
-          VERSION: ${{ steps.nightly.outputs.version }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           ./gradlew :ui:shared:overdubUpdateAndroid :ui:shared:overdubUpdateJvm \
             -Poverdub.release="$VERSION" -Poverdub.mode=patch -Poverdub.refused=ok --max-workers=1
           for target in android jvm; do
             dir="ui/shared/build/overdub/patch/$target"
             if [[ -f "$dir/refused.txt" ]]; then
-              echo "::warning::$target needs the next nightly"
-              cat "$dir/refused.txt" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice::$target needs a native release"
+              echo "native=true" >> "$GITHUB_OUTPUT"
+              cat "$dir/refused.txt" | tee -a "$GITHUB_STEP_SUMMARY"
               rm -f "$dir/update.ovd"
             else
               test -s "$dir/update.ovd"
             fi
           done
 
-      - name: Install the matching Overdub CLI
-        if: steps.nightly.outputs.version
+      # Overdub compares the shared screens and every module they use. The apps around them and the player are not
+      # among those, so it does not notice when they change.
+      - name: Find changes in the apps outside the updates
+        id: apps
+        if: steps.release.outputs.version
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
-          version="${{ steps.nightly.outputs.overdub }}"
+          git fetch --quiet --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          changes=$(git diff --name-only "$TAG" HEAD -- \
+            client/app/android client/app/desktop client/ui/player client/core/youtube \
+            client/build-logic client/gradle/libs.versions.toml \
+            ':(exclude,glob)client/**/src/*[tT]est/**' ':(exclude,glob)client/**/src/wasmJsMain/**')
+          if [[ -n "$changes" ]]; then
+            echo "::notice::The apps changed outside the updates and need a native release"
+            echo "native=true" >> "$GITHUB_OUTPUT"
+            tee -a "$GITHUB_STEP_SUMMARY" <<< "$changes"
+          fi
+
+      - name: Install the matching Overdub CLI
+        if: steps.release.outputs.version
+        run: |
+          version="${{ steps.release.outputs.overdub }}"
           cd "$RUNNER_TEMP"
           curl -fsSL "https://github.com/BierDav/overdub/releases/download/v$version/overdub-cli-$version.zip" -o cli.zip
           echo "742f07e7d36e49273ccb4e0d84ad56883cb77bc75c41daae33ef6f9021267e85  cli.zip" | sha256sum -c -
@@ -305,10 +340,10 @@ jobs:
           echo "$RUNNER_TEMP/overdub-cli-$version/bin" >> "$GITHUB_PATH"
 
       - name: Sign and publish updates for the next app start
-        if: steps.nightly.outputs.version
+        if: steps.release.outputs.version
         env:
           SIGNING_KEY: ${{ secrets.QUAY_OVERDUB_KEY }}
-          VERSION: ${{ steps.nightly.outputs.version }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           site="$RUNNER_TEMP/site"
           if git ls-remote --exit-code origin refs/heads/overdub; then
@@ -317,7 +352,7 @@ jobs:
           else
             git worktree add --orphan -b overdub "$site"
           fi
-          # Checks can finish out of order, even across a nightly. Compare only updates for the same host.
+          # Checks can finish out of order, even across a release. Compare only updates for the same host.
           updates=()
           builds=()
           for target in android jvm; do
