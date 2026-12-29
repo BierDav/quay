@@ -10,11 +10,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
+import quay.ui.i18n.quayString
 import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerSession
 import quay.ui.player.videoElement
+import quay.ui.resources.Res
+import quay.ui.resources.player_playing_cast
+import quay.ui.resources.player_playing_on
+import quay.ui.resources.player_playing_pip
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.TvPlayerDock
 import quay.web.cast.BrowserCast
@@ -49,13 +54,18 @@ internal class WebPlayerExtras(
     override val elsewhere: PlayerElsewhere?
         get() = when {
             casting -> PlayerElsewhere(
-                label = cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device",
+                label = {
+                    cast.deviceName?.let { quayString(Res.string.player_playing_on, it) }
+                        ?: quayString(Res.string.player_playing_cast)
+                },
                 icon = Icons.Rounded.CastConnected,
                 playing = !cast.remotePaused,
                 togglePlay = cast::togglePlay,
             )
 
-            pip.isActive -> PlayerElsewhere("Playing in picture in picture", Icons.Rounded.PictureInPictureAlt)
+            pip.isActive -> PlayerElsewhere({
+                quayString(Res.string.player_playing_pip)
+            }, Icons.Rounded.PictureInPictureAlt)
 
             else -> null
         }

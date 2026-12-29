@@ -20,11 +20,15 @@ import quay.desktop.pip.PictureInPictureButton
 import quay.desktop.pip.PipPhase
 import quay.desktop.pip.rememberMacAirPlay
 import quay.desktop.pip.rememberMacPictureInPicture
+import quay.ui.i18n.quayString
 import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerSession
 import quay.ui.player.VideoZoom
+import quay.ui.resources.Res
+import quay.ui.resources.player_playing_on
+import quay.ui.resources.player_playing_pip
 
 /** The macOS player's picture in picture, and Quay Connect with AirPlay among its receivers. */
 private class DesktopPlayerExtras(
@@ -35,8 +39,14 @@ private class DesktopPlayerExtras(
 ) : PlayerExtras {
     override val elsewhere: PlayerElsewhere?
         get() = when {
-            pip.isActive -> PlayerElsewhere("Playing in picture in picture", Icons.Rounded.PictureInPictureAlt)
-            airPlay.isActive -> PlayerElsewhere("Playing on AirPlay", Icons.Rounded.Airplay)
+            pip.isActive -> PlayerElsewhere({
+                quayString(Res.string.player_playing_pip)
+            }, Icons.Rounded.PictureInPictureAlt)
+
+            airPlay.isActive -> PlayerElsewhere({
+                quayString(Res.string.player_playing_on, "AirPlay")
+            }, Icons.Rounded.Airplay)
+
             else -> null
         }
 

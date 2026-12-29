@@ -24,6 +24,12 @@ import kotlinx.coroutines.Job
 import quay.ui.i18n.InMemoryLanguageStore
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalizedQuayTheme
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.tv_failure_body
+import quay.ui.resources.tv_failure_title
+import quay.ui.resources.tv_leave
+import quay.ui.resources.tv_open_again
 
 /**
  * Tells [onFailure] what ended the composition this is in. An exception in an effect stops all of Compose: the last picture
@@ -55,12 +61,14 @@ fun FailurePage(tizen: QuayTizenRemote, problem: String, again: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("Something went wrong", style = MaterialTheme.typography.headlineMedium)
-                    Text("An error stopped Quay. Opening it again starts at Home.", style = MaterialTheme.typography.bodyLarge)
+                    Text(quayString(Res.string.tv_failure_title), style = MaterialTheme.typography.headlineMedium)
+                    Text(quayString(Res.string.tv_failure_body), style = MaterialTheme.typography.bodyLarge)
                     Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Button(onClick = again, modifier = Modifier.focusRequester(first)) { Text("Open Quay again") }
-                        OutlinedButton(onClick = tizen::exit) { Text("Leave") }
+                        Button(onClick = again, modifier = Modifier.focusRequester(first)) {
+                            Text(quayString(Res.string.tv_open_again))
+                        }
+                        OutlinedButton(onClick = tizen::exit) { Text(quayString(Res.string.tv_leave)) }
                     }
                 }
             }

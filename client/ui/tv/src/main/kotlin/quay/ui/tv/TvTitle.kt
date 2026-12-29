@@ -55,7 +55,17 @@ import quay.data.model.VideoProcessing
 import quay.telemetry.Usage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.card_play
+import quay.ui.resources.card_resume
+import quay.ui.resources.title_episode
+import quay.ui.resources.title_minutes
+import quay.ui.resources.title_more_like_this
+import quay.ui.resources.title_season
 import quay.ui.resources.title_trailer
+import quay.ui.resources.title_watched
+import quay.ui.resources.tv_loading
+import quay.ui.resources.tv_not_available
+import quay.ui.resources.tv_not_available_yet
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.ReportTitleOpened
@@ -183,7 +193,7 @@ internal fun TvTitleScreen(
                     logoPath = summary?.logo?.resolve(language)?.takeIf { it.isNotBlank() },
                     metadata = listOfNotNull(
                         summary?.year?.toString(),
-                        data.title?.runtimeMinutes?.takeIf { !show && it > 0 }?.let { "$it min" },
+                        runtimeLabel(data.title?.runtimeMinutes?.takeUnless { show }),
                     ) + data.title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }.take(3),
                     ratings = ratings,
                     quality = data.quality,
@@ -203,7 +213,7 @@ internal fun TvTitleScreen(
             if (recommendations.isNotEmpty()) {
                 item(key = "more") {
                     TvShelf(
-                        title = "More like this",
+                        title = quayString(Res.string.title_more_like_this),
                         focus = focus,
                         focusKeys = recommendations.map { "more:${it.kind.value}:${it.tmdbId}" },
                     ) {
@@ -237,7 +247,12 @@ private fun rememberOpenRecommendation(
     }
 }
 
+@Composable
+private fun runtimeLabel(minutes: Int?): String? =
+    minutes?.takeIf { it > 0 }?.let { quayString(Res.string.title_minutes, it) }
+
 @Suppress("LongParameterList")
+@Composable
 private fun titleAction(
     videos: List<PlayableVideo>?,
     show: Boolean,
@@ -251,7 +266,7 @@ private fun titleAction(
     if (show && nextEpisode != null && nextVideoId != null) {
         val code = episodeCode(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
         val row = episodeProgress[nextEpisode.id]
-        val verb = if (row.inProgress()) "Resume" else "Play"
+        val verb = quayString(if (row.inProgress()) Res.string.card_resume else Res.string.card_play)
         return TitleAction(
             label = listOfNotNull(verb, code).joinToString(" "),
             progress = row?.takeIf { it.inProgress() }?.fraction(),
@@ -262,13 +277,13 @@ private fun titleAction(
     if (!show && movieVideoId != null) {
         val row = progress.firstOrNull { it.episodeId == null }
         return TitleAction(
-            label = if (row.inProgress()) "Resume" else "Play",
+            label = quayString(if (row.inProgress()) Res.string.card_resume else Res.string.card_play),
             progress = row?.takeIf { it.inProgress() }?.fraction(),
             play = { play(movieVideoId, null, null) },
         )
     }
     val loading = videos == null || (show && episodes.isEmpty())
-    return TitleAction(if (loading) "Loading…" else "Not available yet", null, null)
+    return TitleAction(quayString(if (loading) Res.string.tv_loading else Res.string.tv_not_available_yet), null, null)
 }
 
 /** A film on its way says how far it is until it plays, on the button or, while another video plays, below it. */
@@ -453,12 +468,12 @@ internal fun TvSeasonEpisodes(
                             .then(if (number == season) Modifier.focusRequester(openSeason) else Modifier)
                             .restorableFocus(focus, "season:$number")
                             .onFocusChanged { if (it.isFocused) selected = number },
-                    ) { Text("Season $number") }
+                    ) { Text(quayString(Res.string.title_season, number)) }
                 }
             }
         } else {
             Text(
-                "Season $season",
+                quayString(Res.string.title_season, season),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = TvSafeHorizontal),
             )
@@ -503,13 +518,19 @@ private fun TvEpisodeCard(
 ) {
     val videoId = episode.videoId?.value
     val still = tmdbArtworkUrl(episode.still, "w300")
-    val episodeName = episode.name.resolve(language).ifBlank { "Episode ${episode.episodeNumber}" }
+    val episodeName = episode.name.resolve(language).ifBlank {
+        quayString(Res.string.title_episode, episode.episodeNumber)
+    }
     val processingLine = processing?.let { processingText(it).line }
     val subtitle = when {
         processingLine != null -> processingLine
-        videoId == null -> episodeReleaseLabel(episode.airDate, playable = false) ?: "Not available"
-        progress?.watched == true -> "Watched"
-        else -> episode.runtimeMinutes?.let { "$it min" }
+
+        videoId == null -> episodeReleaseLabel(episode.airDate, playable = false)
+            ?: quayString(Res.string.tv_not_available)
+
+        progress?.watched == true -> quayString(Res.string.title_watched)
+
+        else -> runtimeLabel(episode.runtimeMinutes)
     }
     TvArtworkCard(
         imageUrl = still ?: showArtwork,

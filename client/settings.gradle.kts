@@ -102,6 +102,7 @@ dependencyResolutionManagement {
 rootProject.name = "quay"
 
 include(
+    ":lint",
     ":core:api",
     ":core:data",
     ":core:player",

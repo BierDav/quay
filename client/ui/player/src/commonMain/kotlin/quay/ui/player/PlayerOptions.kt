@@ -85,6 +85,32 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.Job
+import org.jetbrains.compose.resources.StringResource
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.action_close
+import quay.ui.resources.player_auto
+import quay.ui.resources.player_automatic
+import quay.ui.resources.player_autoplay
+import quay.ui.resources.player_dismiss
+import quay.ui.resources.player_fit
+import quay.ui.resources.player_height
+import quay.ui.resources.player_no_tracks
+import quay.ui.resources.player_normal
+import quay.ui.resources.player_off
+import quay.ui.resources.player_play_on
+import quay.ui.resources.player_resolution
+import quay.ui.resources.player_screen
+import quay.ui.resources.player_settings
+import quay.ui.resources.player_size
+import quay.ui.resources.player_skip_tools
+import quay.ui.resources.player_speed
+import quay.ui.resources.player_track
+import quay.ui.resources.player_tracks
+import quay.ui.resources.player_unsaved
+import quay.ui.resources.player_width
+import quay.ui.resources.title_technical_sound
+import quay.ui.resources.title_technical_subtitles
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.screens.displayName
 import quay.ui.shared.tv.tvRingShape
@@ -92,18 +118,18 @@ import quay.ui.shared.tv.tvSnapScroll
 import kotlin.math.exp
 
 /** The player's side cards. */
-enum class PlayerPanel(val title: String) {
-    TRACKS("Audio and subtitles"),
-    SETTINGS("Playback settings"),
-    CONNECT("Play on"),
+enum class PlayerPanel(val title: StringResource) {
+    TRACKS(Res.string.player_tracks),
+    SETTINGS(Res.string.player_settings),
+    CONNECT(Res.string.player_play_on),
 }
 
 /** How the video fills the screen; a platform that scales the video itself (Android) reads the mode alone. */
-enum class VideoZoom(val label: String, val contentScale: ContentScale) {
-    FIT("Fit", ContentScale.Fit),
-    WIDTH("Fill width", ContentScale.FillWidth),
-    HEIGHT("Fill height", ContentScale.FillHeight),
-    SCREEN("Fill screen", ContentScale.Crop),
+enum class VideoZoom(val label: StringResource, val contentScale: ContentScale) {
+    FIT(Res.string.player_fit, ContentScale.Fit),
+    WIDTH(Res.string.player_width, ContentScale.FillWidth),
+    HEIGHT(Res.string.player_height, ContentScale.FillHeight),
+    SCREEN(Res.string.player_screen, ContentScale.Crop),
 }
 
 @Composable
@@ -134,13 +160,14 @@ internal fun PlayerOptionsDrawer(
             enter = fadeIn(motion.fastEffectsSpec()),
             exit = fadeOut(motion.fastEffectsSpec()),
         ) {
+            val dismiss = quayString(Res.string.player_dismiss)
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = 1f - dismissProgress }
                     .background(Color.Black.copy(alpha = .48f))
                     // A tap outside dismisses; a remote's focus stays in the card, never on the scrim.
                     .focusProperties { canFocus = false }
                     .clickable(interactionSource = null, indication = null, onClick = onDismiss)
-                    .semantics { contentDescription = "Dismiss player panel" },
+                    .semantics { contentDescription = dismiss },
             )
         }
         AnimatedVisibility(
@@ -253,7 +280,7 @@ private fun PlayerPanelSurface(
     ) {
         Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 20.dp, top = 24.dp)) {
             Text(
-                panel.title,
+                quayString(panel.title),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
@@ -290,8 +317,8 @@ private fun OptionGroup(label: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun VideoSizeOptions(zoom: VideoZoom, onZoom: (VideoZoom) -> Unit) {
-    OptionGroup("Video size") {
-        for (mode in VideoZoom.entries) ChoiceChip(mode.label, mode == zoom, onClick = { onZoom(mode) })
+    OptionGroup(quayString(Res.string.player_size)) {
+        for (mode in VideoZoom.entries) ChoiceChip(quayString(mode.label), mode == zoom, onClick = { onZoom(mode) })
     }
 }
 
@@ -299,8 +326,10 @@ private fun VideoSizeOptions(zoom: VideoZoom, onZoom: (VideoZoom) -> Unit) {
 private fun ResolutionOptions(playback: PlayerPlayback) {
     val resolutions = playback.resolutions
     if (resolutions.size < 2) return
-    OptionGroup("Resolution") {
-        ChoiceChip("Auto", playback.resolution == null, onClick = { playback.selectResolution(null) })
+    OptionGroup(quayString(Res.string.player_resolution)) {
+        ChoiceChip(quayString(Res.string.player_auto), playback.resolution == null, onClick = {
+            playback.selectResolution(null)
+        })
         for (resolution in resolutions) {
             ChoiceChip(resolution.displayName(), playback.resolution == resolution, onClick = {
                 playback.selectResolution(resolution)
@@ -320,19 +349,29 @@ private fun MediaOptions(playback: PlayerPlayback, onClose: () -> Unit) {
     }
     if (subtitles.isNotEmpty()) {
         val automatic = playback.automaticTrack(PlayerTrackKind.TEXT)
-        OptionGroup("Subtitles") {
+        OptionGroup(quayString(Res.string.title_technical_subtitles)) {
             if (automatic != null) {
-                ChoiceChip("Automatic", automatic, onClick = { playback.selectAutomaticTrack(PlayerTrackKind.TEXT) })
+                ChoiceChip(quayString(Res.string.player_automatic), automatic, onClick = {
+                    playback.selectAutomaticTrack(PlayerTrackKind.TEXT)
+                })
             }
-            ChoiceChip("Off", automatic != true && subtitles.none { it.selected }, onClick = playback::turnOffSubtitles)
+            ChoiceChip(
+                quayString(Res.string.player_off),
+                automatic != true && subtitles.none {
+                    it.selected
+                },
+                onClick = playback::turnOffSubtitles,
+            )
             TrackChips(subtitles, playback::selectTrack)
         }
     }
     if (audio.size > 1) {
         val automatic = playback.automaticTrack(PlayerTrackKind.AUDIO)
-        OptionGroup("Audio") {
+        OptionGroup(quayString(Res.string.title_technical_sound)) {
             if (automatic != null) {
-                ChoiceChip("Automatic", automatic, onClick = { playback.selectAutomaticTrack(PlayerTrackKind.AUDIO) })
+                ChoiceChip(quayString(Res.string.player_automatic), automatic, onClick = {
+                    playback.selectAutomaticTrack(PlayerTrackKind.AUDIO)
+                })
             }
             TrackChips(audio, playback::selectTrack)
         }
@@ -344,12 +383,12 @@ private fun MediaOptions(playback: PlayerPlayback, onClose: () -> Unit) {
 private fun NoTrackChoices(onClose: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "This video has no alternative audio or subtitle tracks.",
+            quayString(Res.string.player_no_tracks),
             style = MaterialTheme.typography.bodyMedium,
             color = playerInk.copy(alpha = .72f),
         )
         TextButton(onClick = onClose, colors = ButtonDefaults.textButtonColors(contentColor = playerInk)) {
-            Text("Close")
+            Text(quayString(Res.string.action_close))
         }
     }
 }
@@ -360,7 +399,7 @@ private fun TrackChips(tracks: List<PlayerTrack>, onSelect: (PlayerTrack) -> Uni
         val label = track.displayLabel()
         val duplicates = tracks.count { it.displayLabel() == label }
         val name = if (duplicates > 1 || label.isEmpty()) {
-            listOf(label, "Track " + (index + 1)).filter(String::isNotEmpty).joinToString(" · ")
+            listOf(label, quayString(Res.string.player_track, index + 1)).filter(String::isNotEmpty).joinToString(" · ")
         } else {
             label
         }
@@ -377,11 +416,21 @@ private fun PlayerTrack.displayLabel(): String {
 
 @Composable
 private fun SpeedOptions(playback: PlayerPlayback) {
-    OptionGroup("Speed") {
+    OptionGroup(quayString(Res.string.player_speed)) {
         for (rate in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
-            ChoiceChip(if (rate == 1f) "Normal" else "$rate×", playback.speed == rate, onClick = {
-                playback.speed = rate
-            })
+            ChoiceChip(
+                if (rate ==
+                    1f
+                ) {
+                    quayString(Res.string.player_normal)
+                } else {
+                    "$rate×"
+                },
+                playback.speed == rate,
+                onClick = {
+                    playback.speed = rate
+                },
+            )
         }
     }
 }
@@ -390,8 +439,12 @@ private fun SpeedOptions(playback: PlayerPlayback) {
 @Composable
 private fun ProfileOptions(next: NextEpisodeState?, skips: PlayerSkips?) {
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        next?.autoplay?.let { ProfileOption("Autoplay", it, next.autoplayUnsaved, next::setAutoplay) }
-        skips?.tools?.let { ProfileOption("SkipDB tools", it, skips.toolsUnsaved, skips::showTools) }
+        next?.autoplay?.let {
+            ProfileOption(quayString(Res.string.player_autoplay), it, next.autoplayUnsaved, next::setAutoplay)
+        }
+        skips?.tools?.let {
+            ProfileOption(quayString(Res.string.player_skip_tools), it, skips.toolsUnsaved, skips::showTools)
+        }
     }
 }
 
@@ -421,7 +474,7 @@ private fun ProfileOption(label: String, on: Boolean, unsaved: Boolean, onChange
     }
     if (unsaved) {
         Text(
-            "Could not save this to your profile. It applies here until Quay restarts.",
+            quayString(Res.string.player_unsaved),
             // Clear of the ring around the row above, while a remote is on it.
             Modifier.padding(top = 4.dp),
             style = MaterialTheme.typography.bodySmall,

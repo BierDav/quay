@@ -49,6 +49,9 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import quay.data.video.VideoThumbnail
 import quay.data.video.VideoThumbnails
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.player_skips_duration
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import coil3.size.Size as SheetSize
@@ -240,7 +243,7 @@ internal fun SkipFilm(
                         ThumbnailImage(skipped, Modifier.size(width, height).dimmed { SKIPPED_DIM })
                     }
                 }
-                ThumbnailLabel("Skips " + preciseTimestamp(endMs - startMs))
+                ThumbnailLabel(quayString(Res.string.player_skips_duration, preciseTimestamp(endMs - startMs)))
             }
             FilmEdge(thumbnails.after(endMs), endMs, Modifier.size(width, height))
         }
