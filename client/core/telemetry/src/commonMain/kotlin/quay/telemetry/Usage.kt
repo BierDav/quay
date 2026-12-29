@@ -25,9 +25,9 @@ data class UsageScreen(val name: String, val titleId: String? = null, val row: S
 
 /**
  * The time in which [profileId]'s usage may be reported, from when the profile shares it until it no longer does or
- * somebody else is signed in. What the profile came across is kept here, and so forgotten with it.
+ * somebody else is signed in. It began at [since]. What the profile came across is kept here, and so forgotten with it.
  */
-class UsageSession internal constructor(val profileId: String) {
+class UsageSession internal constructor(val profileId: String, val since: TimeMark) {
     // Replaced, never changed: the player reads them on its own thread.
     @Volatile internal var picked: Pair<UsageOrigin, TimeMark>? = null
 
@@ -72,8 +72,8 @@ object Usage {
     private val shown = MutableStateFlow(false)
     private val players = MutableStateFlow(0)
 
-    /** Tests bring their own. */
-    internal var clock: TimeSource = TimeSource.Monotonic
+    /** What all usage is timed with. Tests bring their own. */
+    var clock: TimeSource = TimeSource.Monotonic
 
     /** What each report says of the app and the device it runs on. */
     @Volatile private var device: Map<String, Any> = emptyMap()
@@ -196,7 +196,7 @@ object Usage {
         try {
             shares.distinctUntilChanged().collectLatest { on ->
                 if (!on) return@collectLatest
-                val session = UsageSession(profileId)
+                val session = UsageSession(profileId, clock.markNow())
                 sessionState.value = session
                 try {
                     shown.collectLatest { visible -> if (visible) session.lasting("usage.session") { emptyMap() } }
