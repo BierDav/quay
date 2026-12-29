@@ -476,6 +476,37 @@ func TestLivePackageWaitsForAWholeMP4WithItsIndexAtTheEnd(t *testing.T) {
 	}
 }
 
+// The sound of an episode, saved apart from its picture, was packaged three
+// times over for each of hundreds of uploads, each an error in Sentry.
+func TestAFileWithoutAPictureFailsAtOnce(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	path := filepath.Join(t.TempDir(), "episode-index-a1.mp4")
+	//nolint:gosec // Fixed synthetic fixture and a test-owned path.
+	command := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440",
+		"-t", "20", "-c:a", "aac", path)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("make the sound: %v: %s", err, output)
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // A test-owned path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := f.create(t, "episode-index-a1.mp4", data)
+	f.send(t, video, data, 0, int64(len(data)), 0)
+
+	if worked, err := f.service.packageNext(f.ctx, f.scratch, f.logger); !worked || err != nil {
+		t.Fatalf("packaging: worked %v, error %v", worked, err)
+	}
+	failed := f.video(t, video.ID)
+	if failed.State != model.VideoStateFailed || failed.Attempts != 1 || failed.Error == nil || !strings.Contains(*failed.Error, "no picture") {
+		t.Fatalf("the video is %s after %d attempts: %v", failed.State, failed.Attempts, failed.Error)
+	}
+	if worked, err := f.service.packageNext(f.ctx, f.scratch, f.logger); worked || err != nil {
+		t.Fatalf("it was tried again: %v, %v", worked, err)
+	}
+}
+
 // A live claim holds a short lease, renewed as short, so another worker
 // carries on promptly after the one packaging the upload died.
 func TestLiveClaimHoldsAShortLease(t *testing.T) {

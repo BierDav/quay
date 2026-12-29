@@ -169,10 +169,22 @@ An error is written to the TV's storage before the app goes on, on the thread it
 happened on, which can be the one that draws. A page with an error has stopped
 by then.
 
+## Crashes on the Mac
+
+A crash in native code (Skia, AVFoundation, Quay's own Objective-C) ends the JVM
+before Sentry's SDK hears of it. The next start reports it (`CrashLogs`): the
+signal, the stack and the version that crashed, as a `fatal` error. It reads the
+log the JVM left in the user's temporary folder or, without one, macOS's report in
+`~/Library/Logs/DiagnosticReports`, the only trace of an Objective-C exception
+nobody caught. The rest of either stays on the Mac. A window that hangs until
+someone quits it is in neither.
+
 ## Server
 
 Everything the server and workers log as an error is an issue, with a panic of
-theirs. What fixes itself on the next try is a warning in the log only.
+theirs. What fixes itself on the next try is a warning in the log only, and so is
+an upload that can't be packaged because of the file itself, such as one without
+a picture. The video says why.
 
 ## Replays
 
@@ -182,9 +194,12 @@ someone watches: only the seconds around a touch of the controls show it. A
 break of 5 minutes starts a new replay.
 
 - **Android**: Sentry's own recorder.
-- **macOS**: Sentry has no recorder for it, so `ReplayRecorder` makes one: a
-  picture of the window a second, sent as a web page with one image. Menus and
-  dialogs, which Compose draws outside the window's content, are missing.
+- **macOS**: off, because taking the pictures crashed the app: they draw the
+  window again without the GPU, and Skia crashes on an image filter in it, most
+  likely the blur under the navigation rail. `-Dquay.replays=true` turns them on to
+  work on that. Sentry has no recorder for the Mac, so `ReplayRecorder` makes one: a picture of the window a second,
+  sent as a web page with one image. Menus and dialogs, which Compose draws outside
+  the window's content, are missing.
 - **Browser**: Sentry's recorder, given a picture of Compose's canvas a second.
   A browser's first visit has no replay: the page has to know about Sentry before
   it makes the canvas.

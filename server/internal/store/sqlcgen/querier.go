@@ -162,6 +162,7 @@ type Querier interface {
 	ListTitlePreferencesByProfile(ctx context.Context, profileID uuid.UUID) ([]TitlePreference, error)
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	ListTitlesMissingLogo(ctx context.Context) ([]ListTitlesMissingLogoRow, error)
+	ListTitlesToRefresh(ctx context.Context) ([]ListTitlesToRefreshRow, error)
 	ListVideoProcessing(ctx context.Context) ([]ListVideoProcessingRow, error)
 	// Ready HEVC videos not known to be HDR, which includes those packaged before that was recorded.
 	ListVideosWithUnknownRange(ctx context.Context) ([]Video, error)
@@ -261,6 +262,7 @@ type Querier interface {
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UnpublishRemovedImages(ctx context.Context) error
 	UpsertCommunityMarker(ctx context.Context, arg UpsertCommunityMarkerParams) error
+	// An unchanged episode is not written again: every write goes to every app.
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
 	UpsertManualMarker(ctx context.Context, arg UpsertManualMarkerParams) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)

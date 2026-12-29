@@ -92,7 +92,7 @@ FROM job WHERE v.id = job.id
 RETURNING v.*, job.old_packaging_id;
 
 -- name: MarkPackagingFailure :execrows
-UPDATE videos SET state = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END,
+UPDATE videos SET state = CASE WHEN sqlc.arg(final)::boolean THEN 'failed' ELSE 'queued' END,
     packaging_id = NULL, lease_until = NULL, error = sqlc.arg(reason)::text, updated_at = now()
 WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
 

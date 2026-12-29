@@ -113,6 +113,15 @@ FROM titles
 WHERE logo = '{}'::jsonb
 ORDER BY added_at;
 
+-- name: ListTitlesToRefresh :many
+SELECT id, kind, tmdb_id
+FROM titles
+WHERE fetched_at < now() - CASE
+    WHEN kind = 'show' AND coalesce(status, '') NOT IN ('Ended', 'Canceled') THEN interval '1 day'
+    ELSE interval '30 days'
+END
+ORDER BY fetched_at;
+
 -- name: SetTitleLogo :exec
 UPDATE titles
 SET logo = $2, updated_at = now()
@@ -148,12 +157,21 @@ SET name = EXCLUDED.name, overview = EXCLUDED.overview, poster = EXCLUDED.poster
 RETURNING id;
 
 -- name: UpsertEpisode :one
-INSERT INTO episodes (season_id, title_id, number, name, overview, still, air_date, runtime_minutes)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (season_id, number) DO UPDATE
-SET name = EXCLUDED.name, overview = EXCLUDED.overview, still = EXCLUDED.still,
-    air_date = EXCLUDED.air_date, runtime_minutes = EXCLUDED.runtime_minutes, updated_at = now()
-RETURNING id;
+-- An unchanged episode is not written again: every write goes to every app.
+WITH written AS (
+    INSERT INTO episodes (season_id, title_id, number, name, overview, still, air_date, runtime_minutes)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    ON CONFLICT (season_id, number) DO UPDATE
+    SET name = EXCLUDED.name, overview = EXCLUDED.overview, still = EXCLUDED.still,
+        air_date = EXCLUDED.air_date, runtime_minutes = EXCLUDED.runtime_minutes, updated_at = now()
+    WHERE (episodes.name, episodes.overview, episodes.still, episodes.air_date, episodes.runtime_minutes)
+        IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.overview, EXCLUDED.still, EXCLUDED.air_date, EXCLUDED.runtime_minutes)
+    RETURNING id
+)
+SELECT id FROM written
+UNION ALL
+SELECT id FROM episodes WHERE season_id = $1 AND number = $3
+LIMIT 1;
 
 -- name: ListReadyEpisodesByIMDb :many
 -- Archived videos remain playable even after eviction from the S3 cache.
