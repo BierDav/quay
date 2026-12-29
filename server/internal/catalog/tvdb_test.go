@@ -150,7 +150,7 @@ func TestRefreshTakesTheTitlesThatAreDue(t *testing.T) {
 	s := storetest.OpenTestStore(t)
 	ctx := t.Context()
 	show := func(id, status string) string {
-		return `{"id":` + id + `,"name":"Show","original_name":"Show","status":"` + status + `","seasons":[{"season_number":1,"episode_count":1}]}`
+		return `{"id":` + id + `,"name":"Show","original_name":"Show","status":"` + status + `","external_ids":{"imdb_id":"tt00000` + id + `"},"seasons":[{"season_number":1,"episode_count":1}]}`
 	}
 	season := `{"season_number":1,"episodes":[{"episode_number":1,"name":"One"}]}`
 	replies := map[string]string{
@@ -181,6 +181,18 @@ func TestRefreshTakesTheTitlesThatAreDue(t *testing.T) {
 		}
 		if updated, _, err := episodes.Refresh(ctx, slog.New(slog.DiscardHandler)); err != nil || updated != 0 {
 			t.Errorf("a second time after %d days: %d, %v", step.days, updated, err)
+		}
+	}
+	// A show stored without its IMDb ID gets it, so a downloader finds the show by it.
+	if _, err := s.Pool().Exec(ctx, "UPDATE titles SET imdb_id = NULL, fetched_at = now() - interval '31 days'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := episodes.Refresh(ctx, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	for i, imdbID := range []string{"tt0000070", "tt0000071"} {
+		if slot, err := episodes.Resolve(ctx, imdbID, 1, 1); err != nil || slot.TitleID != ids[i] {
+			t.Errorf("Resolve(%s) = %+v, %v, want title %s", imdbID, slot, err, ids[i])
 		}
 	}
 	// A season that fails leaves its show due.

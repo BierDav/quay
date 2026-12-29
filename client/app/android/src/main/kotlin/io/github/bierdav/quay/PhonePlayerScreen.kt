@@ -242,7 +242,7 @@ private class PhonePlayerExtras(
     @Composable
     override fun RowScope.Actions() {
         // While casting there is no video on the phone to keep watching in a window.
-        if (canUsePip && !cast.connected && playback.status.showsPause) {
+        if (canUsePip && !cast.connected) {
             PlayerIconButton(Icons.Rounded.PictureInPictureAlt, quayString(Res.string.player_pip), enterPip)
         }
     }
