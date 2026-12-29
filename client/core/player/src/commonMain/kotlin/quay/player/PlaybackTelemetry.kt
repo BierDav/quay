@@ -26,6 +26,8 @@ data class PlaybackSubject(
     /** Whether it plays from a finished download; known once the stream opened. */
     val downloaded: () -> Boolean = { false },
     val titleId: String? = null,
+    /** Who watches; without it, how it is watched isn't reported. */
+    val profileId: String? = null,
 )
 
 /**

@@ -1,6 +1,6 @@
 package quay.player
 
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -25,6 +25,8 @@ import kotlin.time.Duration.Companion.seconds
 class ViewingUsageTest {
     private val metrics = mutableListOf<Triple<String, Double, Map<String, Any>>>()
     private var position = 0L
+    private val shares = MutableStateFlow(true)
+    private val accounts = MutableStateFlow(account("1"))
 
     @AfterTest
     fun stop() = Telemetry.use(null)
@@ -98,8 +100,40 @@ class ViewingUsageTest {
         assertEquals(listOf<Any?>("back", 50L, 20L), listOf("detail", "position_s", "to_s").map(actions[2]::get))
     }
 
-    private suspend fun TestScope.viewing(): ViewingUsage {
-        val account = TelemetryAccount("https://a.example", "1", "Alice", flowOf(true))
+    @Test
+    fun onlyWhatIsSharedIsMeasured() = runTest {
+        shares.value = false
+        val viewing = viewing()
+        viewing.update(PlaybackPhase.PLAYING)
+        viewing.waited(PlaybackWait.Stall(2.seconds, WaitOutcome.PLAYED, 0, StallCause.REBUFFER, 0))
+        viewing.sought(0, 10_000)
+        advanceTimeBy(1.seconds)
+        shares.value = true
+        runCurrent()
+        advanceTimeBy(30.seconds)
+        viewing.close()
+        val (name, seconds, attributes) = metrics.single()
+        assertEquals("usage.viewing" to 30.0, name to seconds)
+        assertEquals(listOf<Any?>(true, 0), listOf("first", "stalls").map(attributes::get))
+    }
+
+    @Test
+    fun theNextProfileIsNotSaidToHaveWatchedIt() = runTest {
+        val viewing = viewing()
+        viewing.update(PlaybackPhase.PLAYING)
+        advanceTimeBy(60.seconds)
+        viewing.sought(0, 10_000)
+        accounts.value = account("2")
+        runCurrent()
+        advanceTimeBy(10.minutes)
+        viewing.acted("pause")
+        viewing.close()
+        assertEquals(emptyList(), metrics.map { it.first })
+    }
+
+    private fun account(profileId: String) = TelemetryAccount("https://a.example", profileId, "Alice", shares)
+
+    private fun TestScope.viewing(): ViewingUsage {
         val setup = TelemetrySetup(
             TelemetryApp.WEB,
             object : TelemetryStore {
@@ -108,10 +142,10 @@ class ViewingUsageTest {
             ask = { TelemetryAnswer.Server("1", ClientTelemetry(environment = "test", webDsn = "dsn", usage = true)) },
             start = { Recorder() },
         )
-        backgroundScope.launch { setup.follow(flowOf(account)) }
+        backgroundScope.launch { setup.follow(accounts) }
         runCurrent()
         return ViewingUsage(
-            PlaybackSubject("v-1", "Alien", null, titleId = "t-1"),
+            PlaybackSubject("v-1", "Alien", null, titleId = "t-1", profileId = "1"),
             testTimeSource,
             { position },
             { 100_000L },

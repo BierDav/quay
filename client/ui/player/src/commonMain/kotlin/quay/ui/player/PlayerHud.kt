@@ -138,9 +138,14 @@ class PlayerHud internal constructor(internal val playback: PlayerPlayback, zoom
     internal fun media(key: RemoteMediaKey, close: () -> Unit) {
         when (key) {
             RemoteMediaKey.PLAY_PAUSE -> playback.togglePlay()
-            RemoteMediaKey.PLAY -> playback.play()
-            RemoteMediaKey.PAUSE -> playback.pause()
+
+            // Where they change something they are the play button, also in the usage data.
+            RemoteMediaKey.PLAY -> if (playback.status.showsPause) playback.play() else playback.togglePlay()
+
+            RemoteMediaKey.PAUSE -> if (playback.status.showsPause) playback.togglePlay() else playback.pause()
+
             RemoteMediaKey.STOP -> close()
+
             RemoteMediaKey.REWIND, RemoteMediaKey.FAST_FORWARD -> return stepSeeker(key == RemoteMediaKey.FAST_FORWARD)
         }
         reveal()

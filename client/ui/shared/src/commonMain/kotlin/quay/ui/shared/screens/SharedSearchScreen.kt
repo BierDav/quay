@@ -88,6 +88,7 @@ fun SharedSearchScreen(
 ) {
     var query by rememberPageQuery()
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    val usage = remember { SearchUsage() }
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -106,9 +107,7 @@ fun SharedSearchScreen(
         loading = false
         // New results start from their top, as a fresh list would.
         gridState.requestScrollToItem(0)
-        // Once they stopped typing: "bre" on the way to "breaking bad" is no search.
-        delay(SEARCH_SETTLED_MS)
-        Usage.searched(trimmed, results.size)
+        usage.answered(trimmed, results.size)
     }
 
     ProvideTitleActions(store, platform, onOpenTitle) {
@@ -126,7 +125,10 @@ fun SharedSearchScreen(
             ) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        usage.typed = true
+                        query = it
+                    },
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus).tvTextField(),
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
@@ -171,13 +173,11 @@ fun SharedSearchScreen(
                                     onClick = {
                                         if (!opening) {
                                             opening = true
+                                            usage.opened()
                                             scope.launch {
                                                 val titleId = result.titleId ?: importCatalogItem(platform, result.item)
                                                 opening = false
-                                                if (titleId != null) {
-                                                    reportPicked(query.trim(), results.size)
-                                                    onOpenTitle(titleId)
-                                                }
+                                                if (titleId != null) onOpenTitle(titleId)
                                             }
                                         }
                                     },
@@ -191,10 +191,30 @@ fun SharedSearchScreen(
     }
 }
 
-/** A result was opened, so the search for [query] was one, however short it stood. */
-private fun reportPicked(query: String, results: Int) {
-    Usage.searched(query, results)
-    Usage.picked(if (query.isEmpty()) "trending" else "results", query.ifEmpty { null })
+/** The search on the page, as it is reported. A query that came back with the page is none: nobody [typed] it now. */
+private class SearchUsage {
+    var typed = false
+    private var query = ""
+    private var results = 0
+
+    /** The page shows the [results] for [query]; cancelled when it changes. */
+    suspend fun answered(query: String, results: Int) {
+        this.query = query
+        this.results = results
+        // Once they stopped typing: "bre" on the way to "breaking bad" is no search.
+        delay(SEARCH_SETTLED_MS)
+        searched()
+    }
+
+    private fun searched() {
+        if (typed) Usage.searched(query, results)
+    }
+
+    /** One of the results was opened, so it was a search however short they stood. */
+    fun opened() {
+        searched()
+        Usage.picked(if (query.isEmpty()) "trending" else "results", query.ifEmpty { null })
+    }
 }
 
 private suspend fun QuayPlatformBridge.search(

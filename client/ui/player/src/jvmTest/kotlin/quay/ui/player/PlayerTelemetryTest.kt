@@ -2,8 +2,12 @@ package quay.ui.player
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.powersync.DatabaseDriverFactory
 import kotlinx.coroutines.CoroutineDispatcher
@@ -111,16 +115,18 @@ class PlayerTelemetryTest {
                 val fake = showPlayer { session = it }
                 fake.session.ready(DURATION_MS)
                 idle(1_000L)
-                // The time watched is real time, as in the app.
-                Thread.sleep(300L)
+                runOnIdle {
+                    session.togglePlay()
+                    session.togglePlay()
+                    session.speed = 1.5f
+                }
+                onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+                idle(3_000L)
+                // Leaving the app pauses too, which nobody pressed.
                 runOnIdle {
                     session.pause()
-                    session.play()
-                    session.speed = 1.5f
-                    session.seekTo(60_000L)
+                    session.close()
                 }
-                idle(3_000L)
-                runOnIdle { session.close() }
             }
         } finally {
             follows.cancel()
@@ -129,7 +135,7 @@ class PlayerTelemetryTest {
         val did = reports.metrics.filter { it.first == "usage.player" }.map { it.second }
         assertEquals(listOf<Any?>("pause", "play", "speed", "seek"), did.map { it["action"] })
         assertEquals("1.5", did[2]["detail"])
-        assertEquals(60L, did[3]["to_s"])
+        assertEquals("forward", did[3]["detail"])
         val viewing = reports.metrics.single { it.first == "usage.viewing" }.second
         assertEquals(REQUEST.titleId, viewing["title.id"])
         assertEquals("Arrival", viewing["title.name"])

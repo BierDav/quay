@@ -165,6 +165,36 @@ class UsageTest {
     }
 
     @Test
+    fun whatHappenedWhileItWasOffStaysUnknown() = runTest {
+        shares.value = false
+        follow(MutableStateFlow(alice))
+        Usage.searched("private", 1)
+        Usage.picked("results", "private")
+        Usage.opening("t-1")
+        shares.value = true
+        runCurrent()
+        Usage.opened("t-1", "Alien")
+        assertEquals(emptyMap(), Usage.originOf("t-1"))
+        assertEquals(emptyList(), metrics.map { it.name })
+    }
+
+    @Test
+    fun aPageLeftOpenCountsForEachProfileFromItsOwnStart() = runTest {
+        val accounts = MutableStateFlow(alice)
+        follow(accounts)
+        backgroundScope.launch { Usage.screens(MutableStateFlow(UsageScreen("home"))) }
+        Usage.appShown(true)
+        runCurrent()
+        advanceTimeBy(60.seconds)
+        accounts.value = account("Bob", MutableStateFlow(true))
+        runCurrent()
+        advanceTimeBy(5.minutes)
+        runCurrent()
+        val bobs = metrics.filter { it.user == "Bob" }
+        assertEquals(setOf("usage.session" to 300.0, "usage.screen" to 300.0), bobs.map { it.name to it.value }.toSet())
+    }
+
+    @Test
     fun everyReportSaysWhatItRunsOn() = runTest {
         Usage.runsOn("macos", mapOf("os.version" to "27.1", "os.name" to null))
         Usage.speaks("de")

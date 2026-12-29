@@ -2,6 +2,7 @@ package quay.ui.shared
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -35,5 +36,7 @@ private fun NavKey.usageScreen(): UsageScreen? = when (this) {
 /** Reports that the page of [titleId] opened, once its [name] is known; see [Usage.opened]. */
 @Composable
 fun ReportTitleOpened(titleId: String, name: String) {
-    LaunchedEffect(titleId, name) { if (name.isNotBlank()) Usage.opened(titleId, name) }
+    // Again for a session that begins with the page open, so its name is known.
+    val session by Usage.session.collectAsState()
+    LaunchedEffect(titleId, name, session) { if (name.isNotBlank()) Usage.opened(titleId, name) }
 }

@@ -37,8 +37,6 @@ WORKAROUNDS = [
         write { action(it, emptyList()) }
     }
 """),
-    ("core/player/src/commonMain/kotlin/quay/player/PlaybackTelemetry.kt", FUN_INTERFACE,
-     ".collect(meter::update)", ".collect { meter.update(it) }"),
     ("ui/shared/src/commonMain/kotlin/quay/ui/shared/restore/UiStateKeeper.kt", FUN_INTERFACE,
      ".collect(keeper::setStack)", ".collect { keeper.setStack(it) }"),
     ("ui/tv/src/main/kotlin/quay/ui/tv/TvNavigation.kt", FUN_INTERFACE,

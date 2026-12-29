@@ -127,6 +127,8 @@ export function start(dsn, environment, release, beforeApp) {
             environment,
             release,
             integrations,
+            // Else Sentry keeps the address each report comes from. Whose they are, `user` says.
+            dataCollection: { userInfo: false },
             replaysSessionSampleRate: 1,
             replaysOnErrorSampleRate: 1,
             beforeSend: (event) => {

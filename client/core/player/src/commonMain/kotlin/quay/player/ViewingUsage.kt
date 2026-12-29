@@ -5,6 +5,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.telemetry.Usage
+import quay.telemetry.UsageSession
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -14,7 +15,8 @@ import kotlin.uuid.Uuid
 
 /**
  * Reports how long and how well [subject] is watched (`usage.viewing`), in pieces of at most [Usage.PIECE], and what
- * the user does in the player (`usage.player`). Not thread-safe: call it from the player's thread.
+ * the user does in the player (`usage.player`). Only what happens while the profile that watches shares it is measured
+ * ([renew]). Not thread-safe: call it from the player's thread.
  */
 internal class ViewingUsage(
     private val subject: PlaybackSubject,
@@ -26,6 +28,7 @@ internal class ViewingUsage(
     @OptIn(ExperimentalUuidApi::class)
     private val id = Uuid.random().toString()
     private var scope: CoroutineScope? = null
+    private var session: UsageSession? = null
     private var playingSince: TimeMark? = null
     private var played = Duration.ZERO
     private var first = true
@@ -41,16 +44,39 @@ internal class ViewingUsage(
 
     init {
         Usage.playerOpen(true)
+        renew()
     }
 
     fun follow(scope: CoroutineScope) {
         this.scope = scope
+        scope.launch { Usage.session.collect { renew() } }
         scope.launch {
             while (true) {
                 delay(Usage.PIECE)
                 piece(last = false)
             }
         }
+    }
+
+    /**
+     * Starts measuring afresh when what may be reported has changed: what was watched before the profile shared it is
+     * nobody's business, and neither is it what the next profile watched.
+     */
+    private fun renew() {
+        val now = Usage.session.value?.takeIf { it.profileId == subject.profileId }
+        if (now === session) return
+        session = now
+        seeking?.cancel()
+        seeking = null
+        startup = null
+        forget()
+        if (playingSince != null) playingSince = clock.markNow()
+    }
+
+    private fun forget() {
+        played = Duration.ZERO
+        stalls = 0
+        stalled = Duration.ZERO
     }
 
     /** What the player does now; only the time it plays counts. */
@@ -62,6 +88,7 @@ internal class ViewingUsage(
     }
 
     fun waited(wait: PlaybackWait) {
+        renew()
         when (wait) {
             is PlaybackWait.Startup -> startup = wait.duration
 
@@ -73,18 +100,22 @@ internal class ViewingUsage(
     }
 
     /** The user did [action] in the player; [detail] says what they chose. */
-    fun acted(action: String, detail: String? = null, attributes: Map<String, Any> = emptyMap()) = Usage.happened(
-        "usage.player",
-        about() + buildMap {
-            put("action", action)
-            detail?.let { put("detail", it) }
-            put("position_s", positionMs() / 1_000)
-            putAll(attributes)
-        },
-    )
+    fun acted(action: String, detail: String? = null, attributes: Map<String, Any> = emptyMap()) {
+        renew()
+        session?.happened(
+            "usage.player",
+            about() + buildMap {
+                put("action", action)
+                detail?.let { put("detail", it) }
+                put("position_s", positionMs() / 1_000)
+                putAll(attributes)
+            },
+        )
+    }
 
     /** The user sought. Seeks in quick succession, such as from holding a key, are one. */
     fun sought(fromMs: Long, toMs: Long) {
+        renew()
         if (seeking == null) seekFrom = fromMs
         seekTo = toMs
         seeking?.cancel()
@@ -95,7 +126,9 @@ internal class ViewingUsage(
     }
 
     private fun reportSeek() {
+        renew()
         if (seeking == null) return
+        seeking?.cancel()
         seeking = null
         val attributes = mapOf("position_s" to seekFrom / 1_000, "to_s" to seekTo / 1_000)
         acted("seek", if (seekTo >= seekFrom) "forward" else "back", attributes)
@@ -103,7 +136,6 @@ internal class ViewingUsage(
 
     fun close() {
         if (closed) return
-        seeking?.cancel()
         reportSeek()
         count()
         playingSince = null
@@ -113,6 +145,7 @@ internal class ViewingUsage(
     }
 
     private fun count() {
+        renew()
         val since = playingSince ?: return
         played += since.elapsedNow()
         playingSince = clock.markNow()
@@ -121,6 +154,7 @@ internal class ViewingUsage(
     /** Reports what was watched since the last piece. Paused all along, there is nothing to say until the end. */
     private fun piece(last: Boolean) {
         count()
+        val session = session ?: return
         if (!last && played == Duration.ZERO) return
         val duration = durationMs()
         val attributes = about() + Usage.originOf(subject.titleId) + details() + buildMap {
@@ -137,11 +171,9 @@ internal class ViewingUsage(
             put("stalls", stalls)
             put("stalled_ms", stalled.inWholeMilliseconds)
         }
-        Usage.lasted("usage.viewing", played, attributes)
+        session.lasted("usage.viewing", played, attributes)
         first = false
-        played = Duration.ZERO
-        stalls = 0
-        stalled = Duration.ZERO
+        forget()
     }
 
     private fun about(): Map<String, Any> = subject.attributes() + buildMap {
