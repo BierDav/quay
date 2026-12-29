@@ -980,10 +980,9 @@ and macOS.
   Schmäh's SDK has no browser (wasmJs) build yet, so the web app shows the
   English strings while still following the chosen language for catalog
   text.
-- **Releases:** GitHub Actions packages an arm64 macOS DMG artifact on tags
-  today and is structured to attach signed Android APKs (phone and TV), the
-  macOS DMG, and `SHA256SUMS` to GitHub Releases once release signing secrets
-  are configured.
+- **Releases:** GitHub Actions publishes the signed Android APK (phone and
+  TV) and the arm64 macOS DMG as a GitHub release each night, and after a push
+  to `main` that a [native update](../README.md#native-updates) cannot deliver.
 ## Repository and builds
 
 ```
@@ -1047,7 +1046,7 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
 - **Images** are built by GitHub Actions and pushed to
   `ghcr.io/bierdav/quay` as public packages. They contain no configuration:
   every hostname, client secret and S3 credential comes from the
-  environment. Releases carry the APK, the DMG and a `SHA256SUMS` file.
+  environment.
 - **Deployment** (two Deployments, PowerSync, Service, Ingress, secrets,
   database role, bucket) lives with the deployment, not here.
 - **Rollout:** a push to `main` is a release. The deployment follows the
