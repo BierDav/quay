@@ -100,6 +100,8 @@ internal class PhonePlayback(
 
     /** The phone's own player; [player] hands playback to it whenever no Cast session runs. */
     private val localPlayer: ExoPlayer = handedOver?.player ?: phoneExoPlayer(app)
+    private val prefetchResolution: Resolution?
+        get() = resolution ?: (localPlayer.trackSelector as StreamTrackSelector).video.prefetch
 
     /** The next episode's player while it loads ahead ([preload]), until [takePreload] hands it on or it is let go. */
     private var preloaded: PhonePreload? = null
@@ -264,7 +266,7 @@ internal class PhonePlayback(
         set(value) {
             field = value
             value?.fetchVideo(!soundOnly)
-            value?.fetchResolution(resolution)
+            value?.fetchResolution(prefetchResolution)
         }
 
     /** Whether only the sound plays, as with the screen off; see [playSoundOnly]. */
@@ -347,6 +349,7 @@ internal class PhonePlayback(
         scope.launch {
             while (isActive) {
                 cacheSession?.position(localPlayer.currentPosition / 1_000.0)
+                cacheSession?.fetchResolution(prefetchResolution)
                 delay(1_000)
             }
         }
@@ -748,7 +751,7 @@ internal class PhonePlayback(
             else -> tracks.pictures().keys.sortedDescending()
         }
         if (!isCasting) selection.follow(tracks)
-        cacheSession?.fetchResolution(resolution)
+        cacheSession?.fetchResolution(prefetchResolution)
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -786,7 +789,7 @@ internal class PhonePlayback(
     override fun selectResolution(resolution: Resolution?) {
         if (resolution != this.resolution) reports.acted("quality", resolution?.toString() ?: "auto")
         selection.selectResolution(resolution, playerTracks)
-        cacheSession?.fetchResolution(resolution)
+        cacheSession?.fetchResolution(prefetchResolution)
     }
 
     /**
@@ -1072,6 +1075,7 @@ internal fun withoutPicture(parameters: TrackSelectionParameters): TrackSelectio
 /** The phone's own ExoPlayer: streams from the server go through the stream cache while one of its sessions is open. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun phoneExoPlayer(app: QuayApplication): ExoPlayer = ExoPlayer.Builder(app)
+    .setTrackSelector(StreamTrackSelector(app))
     .setBandwidthMeter(DefaultBandwidthMeter.getSingletonInstance(app))
     .setMediaSourceFactory(LivePackageMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
     .setLoadControl(phoneLoadControl(Runtime.getRuntime().maxMemory()))

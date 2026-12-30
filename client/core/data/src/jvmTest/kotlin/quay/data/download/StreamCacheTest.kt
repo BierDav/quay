@@ -88,8 +88,7 @@ class StreamCacheTest {
         eventually("the video is cached") { cached("v1", "main").size == 40 }
     }
 
-    @Test
-    fun fetchesOnlyTheResolutionThePlayerIsHeldToAhead() = runBlocking<Unit> {
+    private fun addSmallPicture() {
         for ((name, file) in server.files.filterKeys { "main" in it }) {
             val copy = if (name.endsWith(".m3u8")) file.decodeToString().replace("main", "fallback") else null
             server.files[name.replace("main", "fallback")] = copy?.encodeToByteArray() ?: file
@@ -98,6 +97,33 @@ class StreamCacheTest {
             FakeHlsServer.MASTER.replace("BANDWIDTH=2000000", "BANDWIDTH=2000000,RESOLUTION=1920x804") +
                 """#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=1280x536,AUDIO="group_audio"""" + "\nfallback.m3u8\n"
             ).encodeToByteArray()
+    }
+
+    @Test
+    fun freesTheWorkersFetchingLargeSegmentsWhenThePlayerDropsToHD() = runBlocking<Unit> {
+        addSmallPicture()
+        val gate = CompletableDeferred<Unit>()
+        val large = (0 until 4).map { server.segmentName("main", it) }
+        large.forEach { server.stalled[it] = gate }
+        try {
+            val session = cache().open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
+            session.fetchResolution(Resolution.FULL_HD)
+            session.file("main.m3u8")
+            session.file("fallback.m3u8")
+            eventually("every worker is busy on the large picture") { large.all { server.requestsOf(it) > 0 } }
+            session.fetchResolution(Resolution.HD)
+            eventually("the small picture loads before any large request completes") {
+                cached("v1", "fallback").size == 40
+            }
+            assertEquals(emptyList(), cached("v1", "main"))
+        } finally {
+            gate.complete(Unit)
+        }
+    }
+
+    @Test
+    fun fetchesOnlyTheResolutionThePlayerIsHeldToAhead() = runBlocking<Unit> {
+        addSmallPicture()
         val session = cache().open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
         session.fetchResolution(Resolution.HD)
         assertTrue(session.awaitReady())
