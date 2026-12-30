@@ -105,15 +105,19 @@ internal class StreamVideo(private val clock: Clock = Clock.DEFAULT) : AdaptiveT
             override fun canSelectFormat(format: Format, trackBitrate: Int, effectiveBitrate: Long) =
                 recoverUntilMs == C.TIME_UNSET && super.canSelectFormat(format, trackBitrate, effectiveBitrate)
 
-            override fun shouldCancelChunkLoad(playbackPositionUs: Long, loadingChunk: Chunk, queue: List<MediaChunk>) =
-                recoverUntilMs != C.TIME_UNSET && selectedIndex != length - 1 &&
-                    loadingChunk.startTimeUs - playbackPositionUs < MAX_CANCEL_AHEAD_US &&
+            override fun shouldCancelChunkLoad(
+                playbackPositionUs: Long,
+                loadingChunk: Chunk,
+                queue: List<MediaChunk>,
+            ): Boolean {
+                // With more buffered, Media3 defers the switch down and would load the cancelled segment again.
+                val maxAheadUs = DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS * 1_000L
+                return recoverUntilMs != C.TIME_UNSET && selectedIndex != length - 1 &&
+                    loadingChunk.startTimeUs - playbackPositionUs < maxAheadUs &&
                     !isTrackExcluded(length - 1, clock.elapsedRealtime())
+            }
         }
     }
 }
 
 private const val RECOVERY_MS = 20_000L
-
-// With more buffered, Media3 defers the switch down and would just load the cancelled segment again.
-private const val MAX_CANCEL_AHEAD_US = AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS * 1_000L
