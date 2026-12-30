@@ -59,7 +59,7 @@ class PairingScreensRenderTest {
                     SharedTvSignInScreen(
                         state = TvPairingState(
                             code = "K7QX-M4PD",
-                            verificationUrl = "https://quay.quickme.at/pair?code=K7QX-M4PD",
+                            verificationUrl = "https://quay.example.org/pair?code=K7QX-M4PD",
                         ),
                         error = null,
                         onSignInHere = {},
@@ -69,12 +69,12 @@ class PairingScreensRenderTest {
             }
         }
         onNodeWithText("K7QX-M4PD").assertIsDisplayed()
-        onNodeWithText("On your phone or computer, scan the QR code or go to quay.quickme.at/pair").assertIsDisplayed()
+        onNodeWithText("On your phone or computer, scan the QR code or go to quay.example.org/pair").assertIsDisplayed()
         onNodeWithContentDescription("QR code that opens the sign-in page for this TV").assertIsDisplayed()
         onNodeWithText("Use the sign-in page here").assertIsDisplayed()
         save("tv-sign-in")
         onNodeWithText("Sign in on this TV").performClick()
-        assertEquals(listOf("https://quay.quickme.at/pair?code=K7QX-M4PD"), opened)
+        assertEquals(listOf("https://quay.example.org/pair?code=K7QX-M4PD"), opened)
     }
 
     @Test
@@ -85,7 +85,7 @@ class PairingScreensRenderTest {
                     SharedTvSignInScreen(
                         state = TvPairingState(
                             code = "K7QX-M4PD",
-                            verificationUrl = "https://quay.quickme.at/pair?code=K7QX-M4PD",
+                            verificationUrl = "https://quay.example.org/pair?code=K7QX-M4PD",
                         ),
                         error = null,
                         onSignInHere = {},
@@ -105,7 +105,7 @@ class PairingScreensRenderTest {
                     SharedTvSignInScreen(
                         state = TvPairingState(
                             code = "K7QX-M4PD",
-                            verificationUrl = "https://quay.quickme.at/pair?code=K7QX-M4PD",
+                            verificationUrl = "https://quay.example.org/pair?code=K7QX-M4PD",
                         ),
                         error = null,
                         onOpenPairPage = {},
@@ -141,7 +141,7 @@ class PairingScreensRenderTest {
     fun qrCodeAlone() = runDesktopComposeUiTest(width = 400, height = 400) {
         setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                QrCodeImage("https://quay.quickme.at/pair?code=K7QX-M4PD", "QR", Modifier.size(400.dp))
+                QrCodeImage("https://quay.example.org/pair?code=K7QX-M4PD", "QR", Modifier.size(400.dp))
             }
         }
         save("qr")

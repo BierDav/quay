@@ -485,7 +485,9 @@ internal class DesktopAuth(
         mutableProfiles.value = profiles.toChoices()
     }
 
-    private fun defaultServer(): String = prefs.get(KEY_SERVER, null).orEmpty().ifBlank { "https://quay.quickme.at" }
+    private fun defaultServer(): String = prefs.get(KEY_SERVER, null).orEmpty().ifBlank {
+        System.getenv("QUAY_SERVER_URL").orEmpty().trim()
+    }
 
     private suspend fun recover(fallback: DesktopAuthState, block: suspend () -> DesktopAuthState): DesktopAuthState =
         try {

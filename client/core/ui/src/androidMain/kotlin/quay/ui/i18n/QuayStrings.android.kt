@@ -44,6 +44,7 @@ private object AndroidSchmaeh {
 
 @Composable
 internal actual fun ProvideTranslations(uiTag: String, content: @Composable () -> Unit) {
+    if (SchmaehCatalog.BASE_URL.isBlank()) return content()
     val context = LocalContext.current
     val client = remember(context) { AndroidSchmaeh.get(context) }
     SchmaehProvider(client, locale = uiTag, keyPrefix = SchmaehCatalog.KEY_PREFIX, content = content)

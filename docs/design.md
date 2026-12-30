@@ -964,7 +964,7 @@ and macOS.
   for the rest.
 - **Languages:** the UI is written in English as Compose resources
   (`client/core/ui/.../values/strings.xml`); translations come at runtime from
-  Schmäh (`schmaeh.quickme.at`, project `quay`, channel `stable`) through its
+  Schmäh (`-PschmaehUrl`, project `quay`, channel `stable`) through its
   Kotlin SDK, and are cached for offline use. Schmäh's Gradle plugin turns
   `strings.xml` into a catalog whose digest is compiled into the app. Screens
   read strings through `quayString(Res.string.x)`. After editing the resources,

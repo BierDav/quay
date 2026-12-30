@@ -43,7 +43,7 @@ compose.resources {
 
 // The app and Schmäh's Git importer must see the same catalog, including argument types and names.
 schmaeh {
-    baseUrl = "https://schmaeh.quickme.at"
+    baseUrl.set(providers.gradleProperty("schmaehUrl"))
     project = "quay"
     channel = "stable"
     packageName = "quay.ui.i18n.generated"

@@ -19,7 +19,7 @@ class QrCodeTest {
     @Test
     fun picksTheSmallestVersionThatFits() {
         assertEquals(1, QrCode.encode("https://q.at/p")?.version)
-        val pairing = assertNotNull(QrCode.encode("https://quay.quickme.at/pair?code=ABCD-EFGH"))
+        val pairing = assertNotNull(QrCode.encode("https://quay.example.org/pair?code=ABCD-EFGH"))
         assertEquals(4, pairing.version)
         assertEquals(33, pairing.size)
         assertEquals(10, QrCode.encode("x".repeat(213))?.version)
@@ -28,7 +28,7 @@ class QrCodeTest {
 
     @Test
     fun drawsFinderPatternsAndFormatInformation() {
-        val code = assertNotNull(QrCode.encode("https://quay.quickme.at/pair?code=ABCD-EFGH"))
+        val code = assertNotNull(QrCode.encode("https://quay.example.org/pair?code=ABCD-EFGH"))
         val n = code.size
         for ((cx, cy) in listOf(3 to 3, n - 4 to 3, 3 to n - 4)) {
             for (d in -3..3) {

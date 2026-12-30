@@ -20,6 +20,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  ORG_GRADLE_PROJECT_schmaehUrl: ${{ vars.SCHMAEH_URL }}
+
 jobs:
   # One Gradle invocation used to run everything below on a single 4-core runner, where the wasm production link and
   # the Compose render tests queued behind each other. Each part now runs on its own runner. Together the four task
@@ -120,13 +123,14 @@ jobs:
       - name: Build the signed release APK
         working-directory: client
         env:
+          QUAY_SERVER_URL: ${{ vars.QUAY_SERVER_URL }}
           QUAY_ANDROID_KEYSTORE_BASE64: ${{ secrets.QUAY_ANDROID_KEYSTORE_BASE64 }}
           QUAY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.QUAY_ANDROID_KEYSTORE_PASSWORD }}
         run: |
           export QUAY_ANDROID_KEYSTORE="$RUNNER_TEMP/quay-release.jks"
           base64 -d <<< "$QUAY_ANDROID_KEYSTORE_BASE64" > "$QUAY_ANDROID_KEYSTORE"
           ./gradlew :app:android:assembleRelease :ui:shared:overdubReleaseAndroid \
-            -Poverdub.release="$QUAY_VERSION" -Pquay.version="$QUAY_VERSION" -PquayServerUrl=https://quay.quickme.at
+            -Poverdub.release="$QUAY_VERSION" -Pquay.version="$QUAY_VERSION" -PquayServerUrl="$QUAY_SERVER_URL"
           tar -C "ui/shared/overdub/$QUAY_VERSION" -czf "$RUNNER_TEMP/overdub-android.tgz" \
             android.manifest android.libraries
           mv app/android/build/outputs/apk/release/android-release.apk "$RUNNER_TEMP/quay-$QUAY_VERSION-android.apk"

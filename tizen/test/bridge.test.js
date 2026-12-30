@@ -5,16 +5,16 @@ const test = require('node:test');
 const assert = require('node:assert');
 const bridge = require('../launcher/bridge.js');
 
-const APP = 'https://quay.quickme.at/';
+const APP = 'https://quay.example.org/';
 const frame = {};
 
 function event(data, overrides) {
-    return Object.assign({ source: frame, origin: 'https://quay.quickme.at', data: data }, overrides);
+    return Object.assign({ source: frame, origin: 'https://quay.example.org', data: data }, overrides);
 }
 
 test('origins are lower case without the default port', () => {
-    assert.strictEqual(bridge.originOf('https://quay.quickme.at/'), 'https://quay.quickme.at');
-    assert.strictEqual(bridge.originOf('HTTPS://Quay.QuickMe.at:443/x'), 'https://quay.quickme.at');
+    assert.strictEqual(bridge.originOf('https://quay.example.org/'), 'https://quay.example.org');
+    assert.strictEqual(bridge.originOf('HTTPS://Quay.Example.org:443/x'), 'https://quay.example.org');
     assert.strictEqual(bridge.originOf('http://tv.local:80?x'), 'http://tv.local');
     assert.strictEqual(bridge.originOf('https://tv.local:4443'), 'https://tv.local:4443');
     assert.strictEqual(bridge.originOf('file:///index.html'), null);
@@ -44,7 +44,7 @@ test('the web app frame may ask to open a link, close the app, and say it is rea
 test('messages from another origin or window are ignored', () => {
     const exit = { type: 'quay-tv', action: 'exit' };
     assert.strictEqual(bridge.parse(event(exit, { origin: 'https://evil.example' }), APP, frame), null);
-    assert.strictEqual(bridge.parse(event(exit, { origin: 'http://quay.quickme.at' }), APP, frame), null);
+    assert.strictEqual(bridge.parse(event(exit, { origin: 'http://quay.example.org' }), APP, frame), null);
     assert.strictEqual(bridge.parse(event(exit, { origin: 'null' }), APP, frame), null);
     assert.strictEqual(bridge.parse(event(exit, { source: {} }), APP, frame), null);
     assert.strictEqual(bridge.parse(event(exit), APP, null), null);

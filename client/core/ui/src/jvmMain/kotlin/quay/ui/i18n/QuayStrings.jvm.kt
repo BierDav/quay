@@ -33,6 +33,7 @@ private val desktopSchmaeh: SchmaehClient by lazy {
 
 @Composable
 internal actual fun ProvideTranslations(uiTag: String, content: @Composable () -> Unit) {
+    if (SchmaehCatalog.BASE_URL.isBlank()) return content()
     val client = remember { desktopSchmaeh }
     SchmaehProvider(client, locale = uiTag, keyPrefix = SchmaehCatalog.KEY_PREFIX, content = content)
 }

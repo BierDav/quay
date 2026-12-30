@@ -5,7 +5,7 @@
 
 Samsung TVs run Tizen, whose apps are web pages packaged as a `.wgt`. Quay's TV app is a small package,
 installed once through the TV's Developer Mode, whose only page is a launcher: it checks the TV's web engine and
-shows the Quay web app from the server (`https://quay.quickme.at/` by default) in a frame over the whole screen.
+shows the Quay web app from the server selected at build time in a frame over the whole screen.
 Every deploy of the web app reaches the TV the next time Quay opens on it; the package only needs reinstalling when
 the launcher itself changes.
 
@@ -28,6 +28,7 @@ The GQ50Q64DAUXZG this was built for reports `platform_version:9.0` (32-bit ARM)
 ## Build the package
 
 ```bash
+export QUAY_TV_URL=https://quay.example.org/
 make tizen            # or: tizen/build.sh
 ```
 
@@ -36,7 +37,7 @@ for it, which an install tool such as Apps2Samsung adds (below). Settings, as en
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `QUAY_TV_URL` | `https://quay.quickme.at/` | the web app the TV opens |
+| `QUAY_TV_URL` | required | the web app the TV opens |
 | `QUAY_TV_ALLOW_NAVIGATION` | the URL's host | hosts the app's own web view may show; only Quay (other pages open in the TV's browser) |
 | `QUAY_TV_PACKAGE` | `QuayMedia1` | Tizen package ID (10 letters or digits); the app ID is `<package>.Quay` |
 | `QUAY_TV_VERSION` | `1.0.0` | package version; raise it to install a new launcher over an old one |

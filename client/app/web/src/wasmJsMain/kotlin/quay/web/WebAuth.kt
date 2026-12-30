@@ -43,7 +43,7 @@ internal sealed interface WebAuthState {
 internal class WebApiException(message: String) : IllegalStateException(message)
 
 /**
- * Signs in to the Quay server this page was loaded from, through the same quickme.at OpenID Connect flow as the
+ * Signs in to the Quay server this page was loaded from, through the same OpenID Connect flow as the
  * apps: `/auth/login` sends the browser to the identity provider, which returns to this page with a one-time code
  * that is exchanged (with the PKCE verifier kept in `sessionStorage`) for a Quay session token kept in
  * `localStorage`. Several profiles may be signed in this way, each with its own token; with several and no

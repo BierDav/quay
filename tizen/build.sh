@@ -2,7 +2,7 @@
 # Builds the Quay app for Samsung TVs (Tizen): tizen/build/Quay.wgt. See docs/samsung-tv.md.
 #
 # Settings (environment):
-#   QUAY_TV_URL               the Quay web app the TV opens (default https://quay.quickme.at/)
+#   QUAY_TV_URL               the Quay web app the TV opens (required)
 #   QUAY_TV_ALLOW_NAVIGATION  hosts the app's own web view may show, space-separated (default: the URL's host only);
 #                             it shows nothing but Quay, links and sign-in go to the TV's browser
 #   QUAY_TV_PACKAGE           Tizen package ID, 10 letters or digits (default QuayMedia1); the app ID is <ID>.Quay
@@ -16,7 +16,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="$here/build"
 stage="$out/wgt"
 
-url="${QUAY_TV_URL:-https://quay.quickme.at/}"
+url="${QUAY_TV_URL:?Set QUAY_TV_URL to the Quay web app root}"
 [[ "$url" == */ ]] || url="$url/"
 if [[ ! "$url" =~ ^https?://([A-Za-z0-9.-]+)(:[0-9]+)?/$ ]]; then
     echo "QUAY_TV_URL must be the web app's root, like https://quay.example.org/ (got $url)" >&2

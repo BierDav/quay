@@ -11,6 +11,12 @@ Everyone signs in through OpenID Connect; there are no local accounts and no
 anonymous access. Nothing is transcoded while playing: a video is remuxed once,
 when it is uploaded.
 
+Enter your own HTTPS server address at sign-in. To prefill it, set `QUAY_SERVER_URL`
+on desktop or build Android with `-PquayServerUrl=https://quay.example.org`.
+Android and desktop use bundled strings by default. To enable remote translations,
+pass `-PschmaehUrl=https://translations.example.org` to Gradle. Release builds
+read the optional Actions variables `QUAY_SERVER_URL` and `SCHMAEH_URL`.
+
 **Status:** repository skeleton and standardized data layer in place; core
 features under active build.
 
