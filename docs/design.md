@@ -600,7 +600,12 @@ video then waits for it.
   fetches only that picture ahead. Where the full picture still states no
   `CODECS` ([Master playlist](#master-playlist)), as in an older download,
   Media3 would leave it out; `SurroundPlaylistParserFactory` gives it those
-  of the smaller one.
+  of the smaller one. In Auto, the cache fetches ahead at the resolution
+  Media3 requests. When a finished stream runs dry, Android switches to
+  the lowest available bitrate. Media3 can switch up again after 20 s
+  without another stall and with 20 s buffered at the current speed.
+  Starting and seeking do not trigger this. Android ignores stalls in
+  the first second after enabling a track, while its decoder starts.
 - **Browsers and Samsung TVs** hold hls.js to the level, also after a failed
   request. The player's `<video>` isn't on the page, and Chrome doesn't wait
   for the picture of such a one while it has sound; `surround.mjs` makes it.

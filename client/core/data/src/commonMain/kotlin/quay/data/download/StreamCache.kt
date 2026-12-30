@@ -669,7 +669,21 @@ class StreamSession internal constructor(
     fun fetchResolution(resolution: Resolution?) {
         if (resolutionWanted == resolution) return
         resolutionWanted = resolution
+        if (resolution != null) cache.launchIn(this) { cancelLargerSegments(resolution) }
         wake()
+    }
+
+    /**
+     * All workers can be waiting for large segments. Free them for the smaller picture, leaving
+     * any file the player is actually reading alone. Serialize with the next prefetch pick.
+     */
+    private suspend fun cancelLargerSegments(resolution: Resolution) = pickLock.withLock {
+        if (resolutionWanted != resolution) return@withLock
+        for ((name, fetch) in inflight.value) {
+            val playlist = segments.firstOrNull { it.name == name }?.playlist ?: continue
+            val quality = resolutions[playlist]
+            if (quality != null && quality > resolution && name !in pinned.value) fetch.cancel(Superseded())
+        }
     }
 
     /** The playlists the player asked for whose files it still plays. */
@@ -741,6 +755,8 @@ class StreamSession internal constructor(
             while (true) {
                 try {
                     return fetch(name)
+                } catch (_: Superseded) {
+                    // This request joined a prefetch just as it was cancelled. Retry with the file pinned.
                 } catch (_: NoRoomException) {
                     // It was being fetched ahead and stopped for room; now that the player waits for it, it gets it.
                 }
@@ -931,6 +947,8 @@ class StreamSession internal constructor(
             try {
                 fetch.await()
                 failedAhead.update { it - name }
+            } catch (_: Superseded) {
+                // Only this fetch was cancelled. Pick the next segment at the new resolution.
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: NoRoomException) {
@@ -1119,6 +1137,8 @@ class StreamSession internal constructor(
         }
         baseUrl
     }
+
+    private class Superseded : CancellationException("Prefetch switched to a smaller picture")
 
     /** A file fetched ahead stopped because the cache has no room for it. */
     private class NoRoomException : Exception("No room in the stream cache")

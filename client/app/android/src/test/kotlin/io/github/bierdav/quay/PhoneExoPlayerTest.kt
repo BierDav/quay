@@ -8,6 +8,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
@@ -16,6 +17,10 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.metadata.MetadataRenderer
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.chunk.MediaChunkIterator
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.test.utils.FakeAudioRenderer
 import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.FakeVideoRenderer
@@ -44,6 +49,8 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -328,6 +335,111 @@ class PhoneExoPlayerTest {
         assertNull(exo.playerError)
     }
 
+    private val fastConnection = object : BandwidthMeter by BandwidthMeter.NO_OP {
+        override fun getBitrateEstimate() = 40_000_000L
+    }
+
+    @Test
+    fun `a newly enabled track can start slowly and recovery counts seconds at playback speed`() {
+        val time = FakeClock(false)
+        val video = StreamVideo(time)
+        fun picture(width: Int, height: Int, rate: Int) = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264)
+            .setWidth(width).setHeight(height).setAverageBitrate(rate).build()
+
+        val group = TrackGroup(picture(1920, 1080, 12_000_000), picture(1280, 720, 2_000_000))
+        val choice = checkNotNull(
+            video.createTrackSelections(
+                arrayOf(ExoTrackSelection.Definition(group, 0, 1)),
+                fastConnection,
+                MediaSource.MediaPeriodId("video"),
+                Timeline.EMPTY,
+            ).single(),
+        )
+        fun pick(bufferUs: Long): Resolution? {
+            choice.updateSelectedTrack(0, bufferUs, C.TIME_UNSET, emptyList(), Array(2) { MediaChunkIterator.EMPTY })
+            return video.prefetch
+        }
+
+        choice.enable()
+        choice.onRebuffer()
+        assertEquals(Resolution.FULL_HD, pick(0), "the new track is still starting")
+        time.advanceTime(5_000)
+        choice.onRebuffer()
+        assertEquals(Resolution.HD, pick(0))
+        time.advanceTime(20_000)
+        choice.onPlaybackSpeed(2f)
+        assertEquals(Resolution.HD, pick(25_000_000))
+        assertEquals(Resolution.FULL_HD, pick(40_000_000))
+    }
+
+    @Test
+    fun `Auto recovers from a stalled segment without throwing away the refilled buffer`() {
+        // Independent seconds with their own timestamps. Stall the big picture, then stop the small one
+        // once it has enough buffered to switch up, so the test controls when the hold ends.
+        server.files["master.m3u8"] = buildString {
+            appendLine("#EXTM3U")
+            val variants = listOf(Triple("big", "1920x1080", 15_000_000), Triple("small", "1280x720", 2_000_000))
+            for ((name, size, rate) in variants) {
+                appendLine("#EXT-X-STREAM-INF:BANDWIDTH=$rate,RESOLUTION=$size,CODECS=\"avc1.42c00a\"")
+                appendLine("$name.m3u8")
+                server.files["$name.m3u8"] = buildString {
+                    appendLine("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-INDEPENDENT-SEGMENTS")
+                    repeat(40) { index ->
+                        if (index > 0) appendLine("#EXT-X-DISCONTINUITY")
+                        appendLine("#EXTINF:1.0,").appendLine("$name-$index.ts")
+                        server.files["$name-$index.ts"] = server.files.getValue("segment0.ts")
+                    }
+                    appendLine("#EXT-X-ENDLIST")
+                }.encodeToByteArray()
+            }
+        }.encodeToByteArray()
+        val stall = CountDownLatch(1)
+        val refill = CountDownLatch(1)
+        server.onRequest = {
+            if (it == "big-5.ts") stall.await(10, TimeUnit.SECONDS)
+            if (it == "small-30.ts") refill.await(10, TimeUnit.SECONDS)
+        }
+        val context = RuntimeEnvironment.getApplication()
+        val time = FakeClock(false)
+        val selector = StreamTrackSelector(context, StreamVideo(time))
+        selector.parameters = selector.parameters.buildUpon().clearViewportSizeConstraints().build()
+        val exo = TestExoPlayerBuilder(context)
+            .setClock(FakeClock(true))
+            .setTrackSelector(selector)
+            .setBandwidthMeter(fastConnection)
+            .setMediaSourceFactory(LivePackageMediaSourceFactory(DefaultDataSource.Factory(context)))
+            .build()
+        player = exo
+        try {
+            exo.setMediaItem(MediaItem.fromUri(server.url("master.m3u8")))
+            exo.prepare()
+            TestPlayerRunHelper.advance(exo).untilState(Player.STATE_READY)
+            TestPlayerRunHelper.advance(exo).untilBackgroundThreadCondition { server.requests("big-5.ts") > 0 }
+            time.advanceTime(5_000)
+            exo.play()
+            TestPlayerRunHelper.advance(exo).untilState(Player.STATE_BUFFERING)
+            exo.pause()
+            stall.countDown()
+            TestPlayerRunHelper.advance(exo).untilState(Player.STATE_READY)
+            TestPlayerRunHelper.advance(exo).untilBackgroundThreadCondition {
+                server.requests("big-15.ts") > 0 ||
+                    (server.requests("small-30.ts") > 0 && exo.totalBufferedDuration >= 20_000)
+            }
+            assertEquals(0, server.requests("big-15.ts"), "Auto should refill on the smaller picture")
+            assertEquals(Resolution.HD, selector.video.prefetch)
+            time.advanceTime(20_000)
+            refill.countDown()
+            TestPlayerRunHelper.advance(exo).untilBackgroundThreadCondition { server.requests("big-35.ts") > 0 }
+            assertEquals(Resolution.FULL_HD, selector.video.prefetch)
+            assertEquals(Player.STATE_READY, exo.playbackState)
+            assertTrue(exo.totalBufferedDuration >= 20_000)
+            assertEquals(0, server.requests("big-15.ts"), "no reload at the playhead")
+        } finally {
+            stall.countDown()
+            refill.countDown()
+        }
+    }
+
     /** The size the playlist states for the picture that plays; the files themselves all hold the same small one. */
     private fun ExoPlayer.shownPicture() = currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         .flatMap { group -> (0 until group.length).filter(group::isTrackSelected).map(group::getTrackFormat) }
@@ -358,6 +470,7 @@ class PhoneExoPlayerTest {
         val clock = FakeClock(true)
         val context = RuntimeEnvironment.getApplication()
         val built = TestExoPlayerBuilder(context)
+            .setTrackSelector(StreamTrackSelector(context))
             .setClock(clock)
             .setMediaSourceFactory(LivePackageMediaSourceFactory(DefaultDataSource.Factory(context)))
             .setRenderersFactory { handler, video, audio, _, _ ->
