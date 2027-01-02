@@ -1,16 +1,11 @@
 plugins {
     alias(libs.plugins.quay.cmp.library)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.overdub) apply false
 }
 
-val nativeRelease = providers.gradleProperty("overdub.release")
-if (nativeRelease.isPresent) {
-    apply(plugin = "at.quickme.overdub")
-    configure<at.quickme.overdub.gradle.OverdubExtension> {
-        release.set(nativeRelease)
-        keep.set("""(QuayUpdates|UpdateVersions)\.kt""")
-    }
+// The version picker of builds that can take updates; :app:shared starts them.
+if (overdubbed) {
+    configure<at.quickme.overdub.gradle.OverdubExtension> { keep.set("""UpdateVersions\.kt""") }
 }
 
 kotlin {
@@ -19,18 +14,9 @@ kotlin {
     }
 
     sourceSets {
-        val updates = if (nativeRelease.isPresent) "src/overdub/kotlin" else "src/plain/kotlin"
-        androidMain { kotlin.srcDir(updates) }
-        jvmMain { kotlin.srcDir(updates) }
-        if (nativeRelease.isPresent) {
-            // Overdub instruments KMP modules. Include the Android-only TV screens in this host.
-            androidMain {
-                kotlin.srcDir("../tv/src/main/kotlin")
-                dependencies {
-                    implementation(libs.androidx.activity.compose)
-                    implementation(libs.androidx.tv.material)
-                }
-            }
+        if (overdubbed) {
+            androidMain { kotlin.srcDir("src/overdub/kotlin") }
+            jvmMain { kotlin.srcDir("src/overdub/kotlin") }
         }
         commonMain.dependencies {
             api(project(":core:api"))
@@ -79,10 +65,9 @@ kotlin {
             implementation(libs.paging.testing)
         }
         // Exercise the real version picker and signature checks without instrumenting the test app.
-        if (!nativeRelease.isPresent) {
+        if (!overdubbed) {
             jvmTest {
                 kotlin.srcDir("src/overdub/kotlin")
-                kotlin.exclude("**/QuayUpdates.kt")
                 dependencies { implementation(libs.overdub.runtime) }
             }
         }

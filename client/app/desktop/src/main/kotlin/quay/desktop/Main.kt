@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import quay.app.QuayUpdates
 import quay.data.di.ActiveProfileHost
 import quay.desktop.player.NowPlaying
 import quay.desktop.player.TaoPlayerWindow
@@ -75,7 +76,6 @@ import quay.ui.shared.ForwardHistory
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuayRail
 import quay.ui.shared.QuaySession
-import quay.ui.shared.QuayUpdates
 import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.restorePlayback

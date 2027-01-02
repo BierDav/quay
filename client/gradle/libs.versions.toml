@@ -1,6 +1,7 @@
 [versions]
 kotlin = "2.5.0"
-overdub = "0.1.0-beta.3"
+# settings.gradle.kts downloads this release and pins its checksum.
+overdub = "0.1.0-beta.11"
 agp = "9.5.3"
 compose = "1.13.0"
 compose-material-icons = "1.7.3"
@@ -53,6 +54,8 @@ sentryBrowser = "11.27.0"
 curtains = "1.2.5"
 
 [libraries]
+overdub-dev-android = { module = "at.quickme.overdub:overdub-dev-android", version.ref = "overdub" }
+overdub-dev-ui = { module = "at.quickme.overdub:overdub-dev-ui", version.ref = "overdub" }
 overdub-runtime = { module = "at.quickme.overdub:overdub-runtime", version.ref = "overdub" }
 # Build-logic plugin artifacts
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
@@ -170,6 +173,7 @@ androidx-media3-test-utils-robolectric = { module = "androidx.media3:media3-test
 
 [plugins]
 overdub = { id = "at.quickme.overdub", version.ref = "overdub" }
+overdub-apk = { id = "at.quickme.overdub.apk", version.ref = "overdub" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }

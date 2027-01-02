@@ -1782,6 +1782,10 @@
             "kind": "text",
             "source": "Automatic updates"
         },
+        "updates_builds": {
+            "kind": "text",
+            "source": "Builds to try"
+        },
         "updates_bundled": {
             "args": [
                 {
@@ -1791,6 +1795,10 @@
             ],
             "kind": "icu",
             "source": "Bundled version {arg1}"
+        },
+        "updates_controls": {
+            "kind": "text",
+            "source": "Live preview controls"
         },
         "updates_empty": {
             "kind": "text",

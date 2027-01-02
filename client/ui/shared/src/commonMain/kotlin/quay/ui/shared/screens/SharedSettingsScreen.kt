@@ -134,7 +134,7 @@ import quay.ui.shared.tv.tvSnapScroll
 private val TWO_COLUMNS_MIN_WIDTH = 840.dp
 
 /** Set at startup only on builds that can install signed updates, including before a profile is open. */
-internal var versionSettings: (@Composable () -> Unit)? = null
+var versionSettings: (@Composable () -> Unit)? = null
 
 /**
  * The settings, grouped by whom they belong to: the profiles signed in here, then the one open ([session], with

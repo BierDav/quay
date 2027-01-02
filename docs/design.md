@@ -1025,7 +1025,9 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   core/ui/              KMP + CMP: Material 3 theme, Google Sans (OFL 1.1), shared components, English strings
   ui/shared/            KMP + CMP: view models, Koin graph, Navigation 3, adaptive phone and Mac screens
   ui/tv/                Android library: 10-foot screens (Compose for TV), reusing ui/shared's view models
-  app/android/          Android app (not KMP, as AGP 9 requires): phone and TV activities, services; one APK
+  app/shared/           KMP + CMP: everything of the Android app that an update can change (activities, player,
+                        services), and what starts the updates of both apps
+  app/android/          Android app (not KMP, as AGP 9 requires): manifest, icons, signing; one APK
   app/desktop/          macOS app (Nucleus 3.0): Tao window, quay:// links, Now Playing, arm64 DMG
 .github/workflows/      server: Postgres 18 tests, golangci-lint, squawk, drift check, GHCR image;
                         client: Spotless, Detekt, KMP tests, APK and macOS DMG
@@ -1048,6 +1050,16 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   migrated Postgres 18 catalog and generates `GeneratedPowerSyncSchema.kt` as
   well as Room's entities and the SQL that fills them. CI fails on any drift. See
   [data-layer.md](data-layer.md).
+- **Updates:** installed Android and macOS releases are built with
+  [Overdub](https://github.com/BierDav/overdub), which replaces functions of
+  the app without a new install. It can only change multiplatform modules, and
+  only if every module above them has it too. So the Android app's code is in
+  `app/shared` and not in `app/android`. `core/api` and `core/data` stay out:
+  the generated client is large, and the database belongs to one release.
+  `ui/tv` stays an Android library because Samsung TVs build its sources, so
+  Overdub builds compile those within `app/shared`. Development builds, tests
+  and the web app leave Overdub out, which a Gradle property starting with
+  `overdub.` turns on.
 - **Images** are built by GitHub Actions and pushed to
   `ghcr.io/bierdav/quay` as public packages. They contain no configuration:
   every hostname, client secret and S3 credential comes from the

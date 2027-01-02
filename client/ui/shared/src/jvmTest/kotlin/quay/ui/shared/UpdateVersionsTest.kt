@@ -58,7 +58,7 @@ class UpdateVersionsTest {
     private fun start(version: String = "0.1.526", withUi: Boolean = true): UpdateVersions {
         Overdub.uninstall(force = true)
         Thread.setDefaultUncaughtExceptionHandler(handler)
-        return UpdateVersions(directory, version, Host, KEY, "http://127.0.0.1:${server.address.port}")
+        return UpdateVersions(directory, version, Host, listOf(KEY), "http://127.0.0.1:${server.address.port}")
             .also { it.start(withUi) }
     }
 
@@ -133,7 +133,7 @@ class UpdateVersionsTest {
         val crash = IllegalStateException("before onActivityStarted")
         var reported: Throwable? = null
         Thread.setDefaultUncaughtExceptionHandler { _, error -> reported = error }
-        UpdateVersions(directory, versions.bundled, Host, KEY, "").start(withUi = false)
+        UpdateVersions(directory, versions.bundled, Host, listOf(KEY), "").start(withUi = false)
         Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(), crash)
         assertEquals(crash, reported)
         assertTrue(start().rolledBack)

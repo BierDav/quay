@@ -25,3 +25,7 @@
 # Quay's source is public, so its names are no secret, and crash reports stay readable without a mapping file.
 -dontobfuscate
 -keepattributes SourceFile, LineNumberTable
+
+# Overdub lets updates call every function of the libraries that the app uses. Two of App Functions take classes that
+# only phones with its older extension have.
+-dontwarn com.android.extensions.appfunctions.**
