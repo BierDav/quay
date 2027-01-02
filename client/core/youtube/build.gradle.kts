@@ -19,7 +19,7 @@ kotlin {
         jvmMain.dependencies {
             implementation(libs.ktor.client.cio)
         }
-        wasmJsMain.dependencies {
+        findByName("wasmJsMain")?.dependencies {
             implementation(libs.ktor.client.js)
         }
         commonTest.dependencies {

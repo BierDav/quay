@@ -34,6 +34,8 @@
     <string name="updates_restart">Restart Quay to apply your choice.</string>
     <string name="updates_rollback">The selected update failed to start. Quay restored the bundled version.</string>
     <string name="updates_loading">Checking for compatible updates…</string>
+    <string name="updates_builds">Builds to try</string>
+    <string name="updates_controls">Live preview controls</string>
     <string name="updates_empty">No updates published for this build yet.</string>
     <string name="updates_unavailable">Could not load compatible updates.</string>
     <string name="updates_failed">Could not verify or save this version. Your selection hasn’t changed.</string>

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Android 17 lets an app reach devices on the local network only with this: Cast discovery needs it. -->
@@ -43,6 +42,11 @@
         <meta-data
             android:name="io.sentry.auto-init"
             android:value="false" />
+
+        <!-- The server address that the sign-in starts with (-PquayServerUrl). -->
+        <meta-data
+            android:name="quay.server"
+            android:value="${quayServer}" />
 
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
@@ -88,24 +92,6 @@
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
-            </intent-filter>
-        </service>
-
-        <!-- QuayAppFunctions, generated: only Android itself may bind it, for the assistants it lets call functions. -->
-        <service
-            android:name=".QuayAppFunctionService"
-            android:enabled="@bool/app_functions"
-            android:exported="true"
-            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE"
-            tools:targetApi="36">
-            <property
-                android:name="android.app.appfunctions.schema"
-                android:value="app_functions_schema.xsd" />
-            <property
-                android:name="android.app.appfunctions.v2"
-                android:value="quay_app_functions.xml" />
-            <intent-filter>
-                <action android:name="android.app.appfunctions.AppFunctionService" />
             </intent-filter>
         </service>
 

@@ -21,6 +21,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":app:shared"))
     implementation(project(":core:api"))
     implementation(project(":ui:shared"))
     implementation(project(":ui:player"))

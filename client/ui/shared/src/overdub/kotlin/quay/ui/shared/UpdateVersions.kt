@@ -1,7 +1,11 @@
+@file:OptIn(OverdubInternalApi::class, OverdubCompilerApi::class)
+
 package quay.ui.shared
 
 import at.quickme.overdub.Overdub
+import at.quickme.overdub.OverdubCompilerApi
 import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.OverdubInternalApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,18 +21,18 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
-internal data class PublishedUpdate(val version: String, val commit: String, val file: String)
+data class PublishedUpdate(val version: String, val commit: String, val file: String)
 
 /**
  * Manual choices live outside Overdub's automatic store. An explicit pin can run an earlier signed
  * update without changing the highest version accepted by automatic updates or their rollback history.
  * No file means automatic, a header alone means bundled, otherwise the signed update follows it.
  */
-internal class UpdateVersions(
+class UpdateVersions(
     directory: File,
     val bundled: String,
     private val host: OverdubHost,
-    private val publicKey: String,
+    private val publicKeys: List<String>,
     private val site: String,
 ) {
     private val pin = File(directory, "quay-version")
@@ -41,6 +45,9 @@ internal class UpdateVersions(
         private set
     var rolledBack = false
         private set
+
+    /** The update that runs now, or what came with the app. */
+    val running: String get() = Overdub.active?.label ?: bundled
 
     /** Called before the first screen. A failed manual start must leave the bundled app reachable. */
     fun start(withUi: Boolean) {
@@ -65,7 +72,7 @@ internal class UpdateVersions(
             it.readBytes()
         }
         if (bytes.isEmpty()) return bundled
-        val update = Overdub.open(bytes, publicKey, host)
+        val update = Overdub.open(bytes, publicKeys, host)
         check(!starting.exists() || starting.readText() != update.label)
         if (withUi) starting.writeText(update.label) else watchBackgroundStart(update.label)
         Overdub.install(update)
@@ -114,7 +121,7 @@ internal class UpdateVersions(
         } else {
             val entry = updates.single { it.version == version }
             val content = checkNotNull(download(entry.file, 64 * 1024 * 1024))
-            val update = Overdub.open(content, publicKey, host)
+            val update = Overdub.open(content, publicKeys, host)
             check(update.label == version && update.files.none { it.needsDisk })
             content
         }

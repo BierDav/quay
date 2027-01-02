@@ -63,14 +63,16 @@ can receive updates.
 
 After checks pass on a push to `main`, the workflow builds cumulative
 updates for the latest release, signs them with the repository's
-`QUAY_OVERDUB_KEY` secret and publishes them on the `overdub` branch.
-Quay downloads a matching update on startup and applies it on the next
-start.
+`QUAY_OVERDUB_KEY` secret and publishes them on `overdub.quickme.at` and on
+the `overdub` branch. Quay downloads the newest one from the server on
+startup and applies it on the next start. The branch keeps all of them for
+the choice in Settings.
 
-Updates cover the shared screens and Android TV screens. A change to
-anything else in the apps, such as `client/core`, the player, platform code,
-dependencies or Overdub itself, starts a native release in the same run. The
-run summary says what needed it. Once it is out, later updates build on it.
+Updates cover the screens, the players and the rest of the Android app's
+code. What they cannot change starts a native release in the same run:
+`client/core/api`, `client/core/data`, the manifest, Android resources,
+dependencies, Overdub itself and the code around the macOS window. The run
+summary says what needed it. Once it is out, later updates build on it.
 Development builds and the web app run without Overdub.
 
 In Android, Android TV and macOS releases, open **Settings** and press the
@@ -80,6 +82,15 @@ quit and reopen Quay. On Android you can force-stop the app first. The
 choice stays on this device until you select **Automatic updates** or install
 another release. If a pinned update fails to start, Quay falls back to the
 bundled version.
+
+On Android, **Live preview controls** below the version puts Overdub's
+controls around the app until it ends. They show a checkout on a computer
+that the device trusts.
+
+Releases can also install newer ones and the builds of branches from the
+server. That needs the key which `overdub track setup` prints, as
+`quay.trackKey` in `client/gradle.properties`. All releases then share one
+version code.
 
 ### Testing without a device
 
@@ -114,7 +125,7 @@ to either Gradle command to save them elsewhere. Look at them: a test that passe
 still draw the wrong thing.
 
 The shared player screen is the one the macOS and browser apps play on. Android's
-own player screen (`client/app/android`, `PhonePlayerScreen`) is not covered by
+own player screen (`client/app/shared`, `PhonePlayerScreen`) is not covered by
 these until it moves onto the shared one; only its Media3 wiring is.
 
 To drive the player in a test of your own, pass a `FakePlayer`'s `newPlayer` to

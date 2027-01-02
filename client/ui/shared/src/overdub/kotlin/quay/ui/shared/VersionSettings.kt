@@ -52,7 +52,7 @@ import quay.ui.shared.tv.isDirection
 
 /** Seven taps, clicks or presses of OK unlock the picker until Settings closes. */
 @Composable
-internal fun VersionSettings(versions: UpdateVersions, running: String) {
+fun VersionSettings(versions: UpdateVersions, running: String) {
     var taps by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf(false) }
     val selected by versions.selected.collectAsState()
