@@ -294,8 +294,11 @@ internal class PhonePlayback(
         ::playingDetails,
     )
 
-    /** What is known of the video's file, for [reports]. */
-    private var stored: VideoDetail? = null
+    /** What is known of the video's file, for [reports] and [hdr]. */
+    private var stored by mutableStateOf<VideoDetail?>(null)
+
+    /** Whether the video's file is HDR; false until the database said. */
+    val hdr: Boolean get() = stored?.video?.hdr == true
 
     /** What plays now and over which network. A Cast device doesn't say what it shows. */
     private fun playingDetails(): Map<String, Any> = buildMap {

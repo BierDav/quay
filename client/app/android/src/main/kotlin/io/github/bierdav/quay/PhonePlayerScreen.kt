@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.LocalActivity
+import androidx.annotation.LayoutRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -171,7 +173,7 @@ internal fun PhonePlayerScreen(
                     )
                 },
             ) { frame, videoModifier ->
-                PhoneVideo(playback, frame, video, pip, displayInsets, onVideoView, videoModifier)
+                PhoneVideo(playback, frame, video, pip, displayInsets, onVideoView, videoModifier, tv)
             }
         }
     }
@@ -333,6 +335,7 @@ private fun PhoneVideo(
     displayInsets: VideoDisplayInsets,
     onVideoView: (View?) -> Unit,
     modifier: Modifier = Modifier,
+    tv: Boolean = false,
 ) {
     val player = playback.player
     val zoom = frame.zoom
@@ -347,47 +350,59 @@ private fun PhoneVideo(
     )
     val subtitles = subtitlePadding(frame)
     val status = playback.status
-    var glow by remember { mutableStateOf<PhoneVideoGlow?>(null) }
+    val layout = playerSurfaceLayout(tv, playback.hdr)
+    var glow by remember(layout) { mutableStateOf<PhoneVideoGlow?>(null) }
     GlowSampling(glow, playback, on = !pip && zoom != VideoZoom.SCREEN)
     Box(modifier) {
         glow?.let { backdrop -> AndroidView(factory = { backdrop }, modifier = Modifier.matchParentSize()) }
-        AndroidView(
-            factory = { context ->
-                (LayoutInflater.from(context).inflate(R.layout.phone_player_surface, null) as PlayerView).apply {
-                    clipChildren = false
-                    clipToPadding = false
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    this.player = player
-                    var ancestor = videoSurfaceView?.parent
-                    while (ancestor is ViewGroup && ancestor !== this) {
-                        ancestor.clipChildren = false
-                        ancestor.clipToPadding = false
-                        ancestor = ancestor.parent
+        // A surface type is fixed once inflated, so a video that turns out to be HDR gets a view of its own.
+        key(layout) {
+            AndroidView(
+                factory = { context ->
+                    (LayoutInflater.from(context).inflate(layout, null) as PlayerView).apply {
+                        clipChildren = false
+                        clipToPadding = false
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        this.player = player
+                        var ancestor = videoSurfaceView?.parent
+                        while (ancestor is ViewGroup && ancestor !== this) {
+                            ancestor.clipChildren = false
+                            ancestor.clipToPadding = false
+                            ancestor = ancestor.parent
+                        }
+                        glow = createPhoneVideoGlow()
+                        onVideoView(videoSurfaceView)
                     }
-                    glow = createPhoneVideoGlow()
-                    onVideoView(videoSurfaceView)
-                }
-            },
-            modifier = Modifier.fillMaxSize().onSizeChanged { state.viewport = it },
-            update = {
-                // The next episode's session brings a player of its own.
-                it.player = player
-                // Kept on while play is wanted, through stalls for media too.
-                it.keepScreenOn = status.showsPause
-                it.videoSurfaceView?.place(scale, translationX) {
-                    glow?.invalidate()
-                    onVideoView(this)
-                }
-                it.subtitleView?.setPadding(subtitles[0], subtitles[1], subtitles[2], subtitles[3])
-            },
-            onRelease = {
-                glow = null
-                onVideoView(null)
-                it.player = null
-            },
-        )
+                },
+                modifier = Modifier.fillMaxSize().onSizeChanged { state.viewport = it },
+                update = {
+                    // The next episode's session brings a player of its own.
+                    it.player = player
+                    // Kept on while play is wanted, through stalls for media too.
+                    it.keepScreenOn = status.showsPause
+                    it.videoSurfaceView?.place(scale, translationX) {
+                        glow?.invalidate()
+                        onVideoView(this)
+                    }
+                    it.subtitleView?.setPadding(subtitles[0], subtitles[1], subtitles[2], subtitles[3])
+                },
+                onRelease = {
+                    glow = null
+                    onVideoView(null)
+                    it.player = null
+                },
+            )
+        }
     }
 }
+
+/**
+ * The video's view. A TextureView, which the ambient glow samples, draws into the app's SDR window: the TV never
+ * switches to HDR, and an HDR picture looks far too dark. A TV's HDR videos get a SurfaceView, without the glow.
+ */
+@LayoutRes
+internal fun playerSurfaceLayout(tv: Boolean, hdr: Boolean): Int =
+    if (tv && hdr) R.layout.tv_hdr_player_surface else R.layout.phone_player_surface
 
 /** Scales and moves the video's view; [moved] runs when that changed anything. */
 private fun View.place(scale: Float, translationX: Float, moved: View.() -> Unit) {
