@@ -7,18 +7,46 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import kotlin.math.exp
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun PlayerView.createPhoneVideoGlow(): PhoneVideoGlow? {
-    val video = videoSurfaceView as? TextureView ?: return null
+    val video = videoSurfaceView?.takeIf { it is TextureView || it is SurfaceView } ?: return null
     val shutter = findViewById<View>(androidx.media3.ui.R.id.exo_shutter)
     return PhoneVideoGlow(video, shutter)
+}
+
+/** Copies what the surface shows into [target], HDR in SDR colours. Android reads it on the calling thread. */
+private suspend fun SurfaceView.copyInto(target: Bitmap): Boolean {
+    val surface = holder.surface
+    return withContext(Dispatchers.Default) {
+        suspendCancellableCoroutine { copied ->
+            try {
+                PixelCopy.request(
+                    surface,
+                    target,
+                    { result -> copied.resume(result == PixelCopy.SUCCESS) },
+                    Handler(Looper.getMainLooper()),
+                )
+            } catch (_: IllegalArgumentException) {
+                // The surface went away, as when the player closes.
+                copied.resume(false)
+            }
+        }
+    }
 }
 
 /**
@@ -26,7 +54,7 @@ internal fun PlayerView.createPhoneVideoGlow(): PhoneVideoGlow? {
  * gradually crossfades colors over time (~1.4s exponential smoothing at 30 fps), and renders
  * a soft edge-to-edge glow behind the entire viewport (including corners).
  */
-internal class PhoneVideoGlow(private val video: TextureView, private val shutter: View?) : View(video.context) {
+internal class PhoneVideoGlow(private val video: View, private val shutter: View?) : View(video.context) {
     private val sample = Bitmap.createBitmap(SAMPLE_WIDTH, SAMPLE_HEIGHT, Bitmap.Config.ARGB_8888)
     private val display = Bitmap.createBitmap(SAMPLE_WIDTH, SAMPLE_HEIGHT, Bitmap.Config.ARGB_8888)
     private val samplePixels = IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT)
@@ -75,12 +103,11 @@ internal class PhoneVideoGlow(private val video: TextureView, private val shutte
         invalidate()
     }
 
-    private fun captureFrame() {
-        if (!isShown || !video.isAvailable || shutter?.visibility == VISIBLE) {
+    private suspend fun captureFrame() {
+        if (!isShown || shutter?.visibility == VISIBLE || !copyVideo()) {
             clear()
             return
         }
-        video.getBitmap(sample)
         sample.getPixels(samplePixels, 0, SAMPLE_WIDTH, 0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT)
         for (i in samplePixels.indices) {
             val pixel = samplePixels[i]
@@ -99,6 +126,13 @@ internal class PhoneVideoGlow(private val video: TextureView, private val shutte
             targetB.copyInto(currentB)
             hasTarget = true
         }
+    }
+
+    /** Shrinks the picture on screen into [sample]; false when there is none, or the device won't say. */
+    private suspend fun copyVideo(): Boolean = when (video) {
+        is TextureView -> video.isAvailable.also { if (it) video.getBitmap(sample) }
+        is SurfaceView -> video.copyInto(sample)
+        else -> false
     }
 
     private fun stepSmooth(dtSeconds: Float) {

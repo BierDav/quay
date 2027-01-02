@@ -13,8 +13,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 
-/** Which view the player draws on: only a SurfaceView lets a TV switch to HDR, only a TextureView has the glow. */
+/** Which view the player draws on: only a SurfaceView lets a TV switch to HDR. */
 @UnstableApi
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [ROBOLECTRIC_SDK], application = Application::class)
@@ -31,8 +32,16 @@ class PlayerSurfaceTest {
         assertIs<TextureView>(videoView(tv = false, hdr = false))
     }
 
-    private fun videoView(tv: Boolean, hdr: Boolean): View? {
+    @Test
+    fun `the glow samples both`() {
+        assertNotNull(playerView(tv = true, hdr = true).createPhoneVideoGlow())
+        assertNotNull(playerView(tv = true, hdr = false).createPhoneVideoGlow())
+    }
+
+    private fun videoView(tv: Boolean, hdr: Boolean): View? = playerView(tv, hdr).videoSurfaceView
+
+    private fun playerView(tv: Boolean, hdr: Boolean): PlayerView {
         val inflater = LayoutInflater.from(RuntimeEnvironment.getApplication())
-        return (inflater.inflate(playerSurfaceLayout(tv, hdr), null) as PlayerView).videoSurfaceView
+        return inflater.inflate(playerSurfaceLayout(tv, hdr), null) as PlayerView
     }
 }
