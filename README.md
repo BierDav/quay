@@ -87,10 +87,12 @@ On Android, **Live preview controls** below the version puts Overdub's
 controls around the app until it ends. They show a checkout on a computer
 that the device trusts.
 
-Releases can also install newer ones and the builds of branches from the
-server. That needs the key which `overdub track setup` prints, as
-`quay.trackKey` in `client/gradle.properties`. All releases then share one
-version code.
+Android releases also offer newer ones from the server, and **Builds to try**
+lists the builds of branches. `overdub share` in a checkout makes one and
+prints its link, with a token of `overdub track token`. All Android releases
+have one version code, so that Android lets them replace each other. The
+token which opens the signing key on the server is the secret
+`QUAY_OVERDUB_TOKEN`.
 
 ### Testing without a device
 

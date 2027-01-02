@@ -42,7 +42,7 @@ private object DevControls {
     }
 }
 
-/** Whether the build has the server's key for branches (app/android/build.gradle.kts), without which Overdub refuses. */
+/** Only releases do. Overdub refuses in debug builds, which have no settings for it (app/android/build.gradle.kts). */
 private val Context.updatesItself: Boolean
     get() {
         val info = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
