@@ -397,8 +397,8 @@ private fun PhoneVideo(
 }
 
 /**
- * The video's view. A TextureView, which the ambient glow samples, draws into the app's SDR window: the TV never
- * switches to HDR, and an HDR picture looks far too dark. A TV's HDR videos get a SurfaceView, without the glow.
+ * The video's view. A TextureView draws into the app's SDR window: a TV never switches to HDR for it, and an HDR
+ * picture looks far too dark. A TV's HDR videos get a SurfaceView, which hands them to the panel as they are.
  */
 @LayoutRes
 internal fun playerSurfaceLayout(tv: Boolean, hdr: Boolean): Int =
