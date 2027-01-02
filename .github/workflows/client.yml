@@ -233,14 +233,7 @@ jobs:
             done
           fi
 
-      # Without the server's key for branches, releases do not install others (client/app/android/build.gradle.kts).
-      - name: Look for the key of releases that update themselves
-        id: track
-        run: |
-          if grep -q '^quay.trackKey=' client/gradle.properties; then echo "key=true" >> "$GITHUB_OUTPUT"; fi
-
       - name: Install the matching Overdub CLI
-        if: steps.track.outputs.key
         run: |
           version=$(awk -F '"' '/^overdub = "/ {print $2}' client/gradle/libs.versions.toml)
           curl -fsSL "https://github.com/BierDav/overdub/releases/download/v$version/overdub-cli-$version.zip" -o "$RUNNER_TEMP/cli.zip"
@@ -251,7 +244,6 @@ jobs:
       # Installed apps and the fleet take the APK from here. The manifests let `overdub share --live` show a checkout
       # in this release.
       - name: Offer the APK to the installed apps
-        if: steps.track.outputs.key
         env:
           SIGNING_KEY: ${{ secrets.QUAY_OVERDUB_KEY }}
         run: |

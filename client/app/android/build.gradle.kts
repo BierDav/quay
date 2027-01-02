@@ -5,15 +5,8 @@ plugins {
 
 val quayServerUrl = providers.gradleProperty("quayServerUrl").orElse("")
 
-// CI release builds pass -Pquay.version=0.1.<run number>; its last part is the version code, so every release
-// updates the one before it.
+// CI release builds pass -Pquay.version=0.1.<run number>.
 val quayVersion = providers.gradleProperty("quay.version")
-
-// The server's key for builds of branches, which `overdub track setup` prints. With it, releases install newer ones and
-// the builds of branches from the server. Android only lets them replace each other if all have one version code, and
-// nobody can go back to a lower one.
-val branchKey = providers.gradleProperty("quay.trackKey")
-val updatesItself = overdubbed && branchKey.isPresent
 
 // The release key lives in CI secrets (and the owner's keychain). Without it a release build stays unsigned.
 val releaseKeystore = providers.environmentVariable("QUAY_ANDROID_KEYSTORE")
@@ -24,16 +17,13 @@ android {
 
     defaultConfig {
         applicationId = "io.github.bierdav.quay"
-        versionCode =
-            if (branchKey.isPresent) {
-                2_000_000_000
-            } else {
-                quayVersion.map { it.substringAfterLast('.').toInt() }.getOrElse(2)
-            }
+        // One for ever, so that releases and the builds of branches can replace each other. Android never lets anybody go
+        // back to a lower one.
+        versionCode = 2_000_000_000
         versionName = quayVersion.getOrElse("0.1.0-dev")
         manifestPlaceholders["quayServer"] = quayServerUrl.get()
         if (overdubbed) {
-            // What the manifest of Overdub's Android library needs of builds that do not update themselves.
+            // What the manifest of Overdub's Android library needs of debug builds, which do not update themselves.
             for (name in listOf("Key", "Channel", "Server", "Mode", "TrackKey", "Migrations", "Path")) {
                 manifestPlaceholders["overdubApk$name"] = ""
             }
@@ -72,7 +62,8 @@ android {
     }
 }
 
-if (updatesItself) {
+// Releases install newer ones and the builds of branches from the server.
+if (overdubbed) {
     apply(
         plugin =
             libs.plugins.overdub.apk
@@ -83,7 +74,8 @@ if (updatesItself) {
         buildTypes.set(setOf("release"))
         server.set("https://overdub.quickme.at/quay")
         publicKey.set(overdubPublicKey)
-        trackKey.set(branchKey)
+        // For the builds of branches, which the server signs. `overdub track setup` has printed it.
+        trackKey.set("BEDE1BF/NnlyNT5N11ldYv1AtmP1Fy3FztLyXGMRQ3OhfA+N4UKir4y7CegxsOwKaou98Qe0zvwhH0mcbMDXJqo=")
         // No build opens the data of one with a newer Room schema.
         val schemas = rootDir.resolve("core/data/schemas/quay.data.db.QuayDatabase").listFiles().orEmpty()
         dataVersions.put("room", schemas.maxOf { it.nameWithoutExtension.toLong() })
