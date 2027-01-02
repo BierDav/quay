@@ -1,3 +1,5 @@
+@file:OptIn(OverdubInternalApi::class, OverdubCompilerApi::class)
+
 package quay.ui.shared
 
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -13,7 +15,9 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import at.quickme.overdub.Overdub
+import at.quickme.overdub.OverdubCompilerApi
 import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.OverdubInternalApi
 import at.quickme.overdub.PatchError
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineStart
@@ -186,22 +190,23 @@ class UpdateVersionsTest {
         }
 
     private object Host : OverdubHost() {
-        override val hostId = "10d23d8b9fbcd137"
-        override val nFns = 1
+        override val hostId = "b47a458107cb9595"
+        override val nFns = 4
 
         override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) = error("No native calls")
 
         override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int) = error("No native calls")
     }
 
-    // Overdub beta.3 CLI, disposable key. The only function, message(), changes from "Bundled" to "First update".
+    // Overdub beta.11 CLI, disposable key. The only function, message(), changes from "Bundled" to "First update".
     private companion object {
-        const val FILE = "9b59878ac873b1ada56d566f30f813c7.ovd"
+        const val FILE = "7d56f1895e49c50caf0e1190f97b808f.ovd"
         const val BAD = "00000000000000000000000000000000.ovd"
-        const val KEY = "BAzkRy6cZvZC/xZTTB6Mdv215fXxbcLimn+C/U+WkrMtseIiXPIjIZsKb3cJTfDOu5Uo5vI7BpznVue+XTgRApQ="
+        const val KEY = "BNwOeitvA2zJNwwDxgwaWn7JJWEKa2FX+t3IF9oVUywyvADIsJKdmagmtOIY3Nob6Xf33eOKTlM+JanhJ2h7Hls="
         const val SIGNED =
-            "T1ZEUwBHMEUCIGxuA3PbdNlSzzKYAoQ9j3tckVKkh8Mw4YePUrBcRTuIAiEA9C1i/uS2rqIfYAQW8a/skkbUmKJG" +
-                "Nwk/zMWV9iv0zrwAAAGit7KF1U9WRDEKEDEwZDIzZDhiOWZiY2QxMzcHMC4xLjUyNwQYL21lc3NhZ2UoKTprb3Rs" +
-                "aW4uU3RyaW5nDEZpcnN0IHVwZGF0ZQAAAgAAAAIADAoAAugBAOwBAAgAAgAAAAIEBgAAAAAA"
+            "T1ZEUwBGMEQCIHhieyKFqRt4doemERn9bS25GVSJffwoP9sUVcl5CnCFAiBow0Su/hE5N+ZyRglwfLBrQ6+Tx/T7" +
+                "t92GF9NZRG4ggQAAAaLXTDQ6T1ZEMQwQYjQ3YTQ1ODEwN2NiOTU5NQcwLjEuNTI3BhgvbWVzc2FnZSgpOmtvdGxp" +
+                "bi5TdHJpbmcKTWVzc2FnZS5rdAxGaXJzdCB1cGRhdGUAAAIAAAACAAwKAAToAQDsAQAACAACAAAAAgQGAAAAAAAC" +
+                "AgI="
     }
 }

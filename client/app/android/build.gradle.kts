@@ -73,7 +73,12 @@ android {
 }
 
 if (updatesItself) {
-    apply(plugin = libs.plugins.overdub.apk.get().pluginId)
+    apply(
+        plugin =
+            libs.plugins.overdub.apk
+                .get()
+                .pluginId,
+    )
     configure<at.quickme.overdub.gradle.ApkExtension> {
         buildTypes.set(setOf("release"))
         server.set("https://overdub.quickme.at/quay")
